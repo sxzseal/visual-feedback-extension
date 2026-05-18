@@ -1,0 +1,404 @@
+/* Visual Feedback — Content Script Styles */
+/* All classes prefixed with __vf- to avoid conflicts */
+
+:root {
+  --__vf-accent: #4CAF50;
+  --__vf-accent-hover: #66BB6A;
+  --__vf-bg: #1e1e2e;
+  --__vf-bg-secondary: #2a2a3e;
+  --__vf-text: #e0e0e0;
+  --__vf-text-muted: #888;
+  --__vf-border: #3a3a4e;
+  --__vf-pin-gold: #FFD700;
+  --__vf-pin-purple: #9C27B0;
+  --__vf-danger: #f44336;
+  --__vf-z-base: 2147483640;
+}
+
+/* Box Model Overlays */
+.__vf-margin-overlay {
+  position: absolute;
+  background: rgba(255, 87, 34, 0.15);
+  border: 1px dashed rgba(255, 87, 34, 0.5);
+  pointer-events: none;
+  z-index: var(--__vf-z-base);
+  transition: all 0.1s ease;
+}
+
+.__vf-padding-overlay {
+  position: absolute;
+  background: rgba(76, 175, 80, 0.15);
+  border: 1px dashed rgba(76, 175, 80, 0.5);
+  pointer-events: none;
+  z-index: calc(var(--__vf-z-base) + 1);
+  transition: all 0.1s ease;
+}
+
+.__vf-border-overlay {
+  position: absolute;
+  border: 2px solid rgba(255, 235, 59, 0.8);
+  pointer-events: none;
+  z-index: calc(var(--__vf-z-base) + 2);
+  transition: all 0.1s ease;
+}
+
+.__vf-content-overlay {
+  position: absolute;
+  background: rgba(33, 150, 243, 0.2);
+  border: 1px solid rgba(33, 150, 243, 0.6);
+  pointer-events: none;
+  z-index: calc(var(--__vf-z-base) + 3);
+  transition: all 0.1s ease;
+}
+
+/* Element Info Tooltip */
+.__vf-tooltip {
+  position: fixed;
+  background: var(--__vf-bg);
+  color: var(--__vf-text);
+  padding: 6px 10px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-family: 'SF Mono', 'Fira Code', monospace;
+  border: 1px solid var(--__vf-border);
+  box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+  pointer-events: none;
+  z-index: calc(var(--__vf-z-base) + 10);
+  max-width: 400px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.__vf-tooltip-tag {
+  color: var(--__vf-accent);
+  font-weight: bold;
+}
+
+.__vf-tooltip-class {
+  color: #ce9178;
+}
+
+.__vf-tooltip-id {
+  color: #dcdcaa;
+}
+
+.__vf-tooltip-size {
+  color: var(--__vf-text-muted);
+  margin-left: 8px;
+}
+
+/* Annotation Popup */
+.__vf-popup {
+  position: fixed;
+  background: var(--__vf-bg);
+  border: 1px solid var(--__vf-border);
+  border-radius: 12px;
+  padding: 16px;
+  width: 360px;
+  max-height: 500px;
+  overflow-y: auto;
+  box-shadow: 0 8px 32px rgba(0,0,0,0.6);
+  z-index: calc(var(--__vf-z-base) + 20);
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-size: 13px;
+  color: var(--__vf-text);
+}
+
+.__vf-popup-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--__vf-border);
+}
+
+.__vf-popup-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--__vf-accent);
+}
+
+.__vf-popup-close {
+  background: none;
+  border: none;
+  color: var(--__vf-text-muted);
+  font-size: 18px;
+  cursor: pointer;
+  padding: 0 4px;
+  line-height: 1;
+}
+
+.__vf-popup-close:hover {
+  color: var(--__vf-danger);
+}
+
+.__vf-popup-element-info {
+  font-family: 'SF Mono', monospace;
+  font-size: 11px;
+  color: var(--__vf-text-muted);
+  margin-bottom: 12px;
+  padding: 6px 8px;
+  background: var(--__vf-bg-secondary);
+  border-radius: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.__vf-textarea {
+  width: 100%;
+  min-height: 80px;
+  background: var(--__vf-bg-secondary);
+  border: 1px solid var(--__vf-border);
+  border-radius: 8px;
+  color: var(--__vf-text);
+  padding: 10px;
+  font-size: 13px;
+  font-family: inherit;
+  resize: vertical;
+  outline: none;
+  transition: border-color 0.2s;
+  box-sizing: border-box;
+}
+
+.__vf-textarea:focus {
+  border-color: var(--__vf-accent);
+}
+
+.__vf-textarea::placeholder {
+  color: var(--__vf-text-muted);
+}
+
+/* Image Upload Area */
+.__vf-image-area {
+  margin-top: 12px;
+  padding: 12px;
+  border: 2px dashed var(--__vf-border);
+  border-radius: 8px;
+  text-align: center;
+  transition: border-color 0.2s, background 0.2s;
+}
+
+.__vf-image-area.dragging {
+  border-color: var(--__vf-accent);
+  background: rgba(76, 175, 80, 0.05);
+}
+
+.__vf-image-area-label {
+  color: var(--__vf-text-muted);
+  font-size: 12px;
+  margin-bottom: 8px;
+}
+
+.__vf-image-btn {
+  background: var(--__vf-bg-secondary);
+  border: 1px solid var(--__vf-border);
+  color: var(--__vf-text);
+  padding: 6px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 12px;
+  transition: background 0.2s;
+}
+
+.__vf-image-btn:hover {
+  background: var(--__vf-border);
+}
+
+.__vf-image-thumbnails {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.__vf-image-thumb {
+  position: relative;
+  width: 60px;
+  height: 60px;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid var(--__vf-border);
+}
+
+.__vf-image-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.__vf-image-thumb-remove {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  background: rgba(0,0,0,0.7);
+  color: var(--__vf-danger);
+  border: none;
+  border-radius: 50%;
+  width: 16px;
+  height: 16px;
+  font-size: 10px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+
+/* Popup Actions */
+.__vf-popup-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+  justify-content: flex-end;
+}
+
+.__vf-btn {
+  padding: 8px 16px;
+  border-radius: 6px;
+  border: none;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 500;
+  transition: all 0.2s;
+}
+
+.__vf-btn-primary {
+  background: var(--__vf-accent);
+  color: #fff;
+}
+
+.__vf-btn-primary:hover {
+  background: var(--__vf-accent-hover);
+}
+
+.__vf-btn-secondary {
+  background: var(--__vf-bg-secondary);
+  color: var(--__vf-text);
+  border: 1px solid var(--__vf-border);
+}
+
+.__vf-btn-secondary:hover {
+  background: var(--__vf-border);
+}
+
+.__vf-btn-danger {
+  background: transparent;
+  color: var(--__vf-danger);
+  border: 1px solid var(--__vf-danger);
+}
+
+.__vf-btn-danger:hover {
+  background: var(--__vf-danger);
+  color: #fff;
+}
+
+/* Annotation Pins */
+.__vf-pin {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  cursor: pointer;
+  z-index: calc(var(--__vf-z-base) + 5);
+  box-shadow: 0 2px 8px rgba(0,0,0,0.4);
+  transition: transform 0.2s;
+  user-select: none;
+}
+
+.__vf-pin:hover {
+  transform: scale(1.3);
+}
+
+.__vf-pin-text {
+  background: var(--__vf-pin-gold);
+  border: 2px solid #b8860b;
+}
+
+.__vf-pin-image {
+  background: var(--__vf-pin-purple);
+  border: 2px solid #7b1fa2;
+}
+
+.__vf-pin-number {
+  font-size: 9px;
+  font-weight: bold;
+  color: #000;
+  position: absolute;
+  bottom: -2px;
+  right: -2px;
+  background: #fff;
+  border-radius: 50%;
+  width: 12px;
+  height: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Multi-select highlight */
+.__vf-selected {
+  outline: 2px solid var(--__vf-accent) !important;
+  outline-offset: 2px;
+}
+
+/* Toolbar / Status Bar */
+.__vf-toolbar {
+  position: fixed;
+  bottom: 20px;
+  right: 20px;
+  background: var(--__vf-bg);
+  border: 1px solid var(--__vf-border);
+  border-radius: 10px;
+  padding: 8px 14px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  z-index: calc(var(--__vf-z-base) + 30);
+  box-shadow: 0 4px 16px rgba(0,0,0,0.5);
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-size: 12px;
+  color: var(--__vf-text);
+}
+
+.__vf-toolbar-indicator {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--__vf-accent);
+  animation: __vf-pulse 2s infinite;
+}
+
+@keyframes __vf-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+
+.__vf-toolbar-text {
+  color: var(--__vf-text-muted);
+}
+
+.__vf-toolbar-shortcut {
+  font-family: 'SF Mono', monospace;
+  font-size: 10px;
+  color: var(--__vf-text-muted);
+  background: var(--__vf-bg-secondary);
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+/* Animations */
+.__vf-fade-in {
+  animation: __vf-fadeIn 0.2s ease;
+}
+
+@keyframes __vf-fadeIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}

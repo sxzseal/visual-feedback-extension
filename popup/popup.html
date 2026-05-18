@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    width: 280px;
+    background: #1e1e2e;
+    color: #e0e0e0;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    font-size: 13px;
+    padding: 16px;
+  }
+  .header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 16px;
+  }
+  .title {
+    font-size: 14px;
+    font-weight: 600;
+    color: #4CAF50;
+  }
+  .toggle-switch {
+    position: relative;
+    width: 44px;
+    height: 24px;
+  }
+  .toggle-switch input {
+    opacity: 0;
+    width: 0;
+    height: 0;
+  }
+  .toggle-slider {
+    position: absolute;
+    cursor: pointer;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background: #3a3a4e;
+    border-radius: 12px;
+    transition: 0.3s;
+  }
+  .toggle-slider::before {
+    content: '';
+    position: absolute;
+    width: 18px;
+    height: 18px;
+    left: 3px;
+    bottom: 3px;
+    background: #666;
+    border-radius: 50%;
+    transition: 0.3s;
+  }
+  .toggle-switch input:checked + .toggle-slider {
+    background: #4CAF50;
+  }
+  .toggle-switch input:checked + .toggle-slider::before {
+    transform: translateX(20px);
+    background: #fff;
+  }
+  .status {
+    text-align: center;
+    padding: 12px;
+    background: #2a2a3e;
+    border-radius: 8px;
+    margin-bottom: 12px;
+    font-size: 12px;
+    color: #888;
+  }
+  .status.active {
+    color: #4CAF50;
+    border: 1px solid rgba(76,175,80,0.3);
+  }
+  .count {
+    font-size: 24px;
+    font-weight: bold;
+    color: #e0e0e0;
+    display: block;
+    margin-bottom: 4px;
+  }
+  .actions {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .btn {
+    width: 100%;
+    padding: 10px;
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 500;
+    transition: all 0.2s;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+  }
+  .btn-primary {
+    background: #4CAF50;
+    color: #fff;
+  }
+  .btn-primary:hover { background: #66BB6A; }
+  .btn-secondary {
+    background: #2a2a3e;
+    color: #e0e0e0;
+    border: 1px solid #3a3a4e;
+  }
+  .btn-secondary:hover { background: #3a3a4e; }
+  .btn-danger {
+    background: transparent;
+    color: #f44336;
+    border: 1px solid rgba(244,67,54,0.3);
+  }
+  .btn-danger:hover { background: rgba(244,67,54,0.1); }
+  .btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  .copy-feedback {
+    display: none;
+    text-align: center;
+    color: #4CAF50;
+    font-size: 11px;
+    margin-top: 4px;
+  }
+  .shortcut {
+    margin-top: 12px;
+    text-align: center;
+    color: #555;
+    font-size: 10px;
+  }
+  .shortcut kbd {
+    background: #2a2a3e;
+    padding: 2px 6px;
+    border-radius: 3px;
+    font-family: 'SF Mono', monospace;
+    font-size: 10px;
+  }
+</style>
+</head>
+<body>
+  <div class="header">
+    <span class="title">🎨 Visual Feedback</span>
+    <label class="toggle-switch">
+      <input type="checkbox" id="toggleActive">
+      <span class="toggle-slider"></span>
+    </label>
+  </div>
+
+  <div class="status" id="status">
+    <span class="count" id="annotationCount">0</span>
+    未激活
+  </div>
+
+  <div class="actions">
+    <button class="btn btn-primary" id="btnCopyMd" disabled>📋 复制为 Markdown</button>
+    <button class="btn btn-secondary" id="btnCopyJson" disabled>📋 复制为 JSON</button>
+    <button class="btn btn-secondary" id="btnSidePanel">📂 打开侧边栏</button>
+    <button class="btn btn-danger" id="btnClear" disabled>🗑 清除所有注解</button>
+  </div>
+  <div class="copy-feedback" id="copyFeedback">✅ 已复制到剪贴板！</div>
+
+  <div class="shortcut">快捷键: <kbd>Ctrl+Shift+D</kbd> 切换</div>
+
+  <script src="../utils/export.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

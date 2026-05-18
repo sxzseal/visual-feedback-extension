@@ -3,7 +3,7 @@
   "name": "Visual Feedback",
   "version": "1.0.0",
   "description": "标记页面元素，附加设计参考图，一键复制给 AI 编码助手。",
-  "permissions": ["activeTab", "storage", "sidePanel"],
+  "permissions": ["activeTab", "storage", "sidePanel", "scripting"],
   "action": {
     "default_popup": "popup/popup.html",
     "default_icon": {

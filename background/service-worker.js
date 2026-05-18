@@ -43,14 +43,29 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const tabId = data.tabId;
       if (data.active) {
         activeTabs.add(tabId);
+        // Force inject content script to make sure it's running
+        chrome.scripting.executeScript({
+          target: { tabId },
+          files: ['content/overlay.js']
+        }).catch(() => {});
+        chrome.scripting.insertCSS({
+          target: { tabId },
+          files: ['content/overlay.css']
+        }).catch(() => {});
+        // Small delay to let script load, then activate
+        setTimeout(() => {
+          chrome.tabs.sendMessage(tabId, {
+            type: 'STATE_CHANGED',
+            data: { active: true }
+          }).catch(() => {});
+        }, 100);
       } else {
         activeTabs.delete(tabId);
+        chrome.tabs.sendMessage(tabId, {
+          type: 'STATE_CHANGED',
+          data: { active: false }
+        }).catch(() => {});
       }
-      // Notify ONLY the target tab
-      chrome.tabs.sendMessage(tabId, {
-        type: 'STATE_CHANGED',
-        data: { active: data.active }
-      }).catch(() => {});
       updateBadge(tabId);
       sendResponse({ ok: true });
       break;

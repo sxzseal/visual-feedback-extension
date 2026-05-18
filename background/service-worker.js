@@ -1,8 +1,8 @@
 // Visual Feedback — Service Worker (Background)
 // Handles message passing, storage management, badge updates, side panel
 
-// Track active state per tab
-const activeTabsState = {};
+// Global active state (applies to ALL tabs)
+let globalActive = false;
 
 // Update badge text with annotation count
 async function updateBadge(tabId) {
@@ -35,20 +35,22 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   
   switch (type) {
     case 'GET_STATE': {
-      const tabId = sender.tab?.id || data?.tabId;
-      sendResponse({ active: !!activeTabsState[tabId] });
+      sendResponse({ active: globalActive });
       break;
     }
     
     case 'SET_STATE': {
-      const tabId = data.tabId;
-      activeTabsState[tabId] = data.active;
-      updateBadge(tabId);
-      // Notify content script
-      chrome.tabs.sendMessage(tabId, {
-        type: 'STATE_CHANGED',
-        data: { active: data.active }
-      }).catch(() => {});
+      globalActive = data.active;
+      // Notify ALL tabs
+      chrome.tabs.query({}, (tabs) => {
+        tabs.forEach(tab => {
+          chrome.tabs.sendMessage(tab.id, {
+            type: 'STATE_CHANGED',
+            data: { active: globalActive }
+          }).catch(() => {});
+          updateBadge(tab.id);
+        });
+      });
       sendResponse({ ok: true });
       break;
     }
@@ -110,9 +112,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   return false;
 });
 
-// Clean up state when tab is closed
-chrome.tabs.onRemoved.addListener((tabId) => {
-  delete activeTabsState[tabId];
+// When a new tab loads, if global mode is active, notify it
+chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  if (changeInfo.status === 'complete' && globalActive) {
+    chrome.tabs.sendMessage(tabId, {
+      type: 'STATE_CHANGED',
+      data: { active: true }
+    }).catch(() => {});
+  }
 });
 
 // Update badge when tab is activated

@@ -1,10 +1,10 @@
 // Visual Feedback — Service Worker (Background)
-// Handles message passing, storage management, badge updates, side panel
+// Handles message passing, storage management, badge updates
 
-// Global active state (applies to ALL tabs)
-let globalActive = false;
+// Track active state PER TAB
+const activeTabs = new Set();
 
-// Update badge text with annotation count
+// Update badge
 async function updateBadge(tabId) {
   try {
     const tab = await chrome.tabs.get(tabId);
@@ -15,18 +15,17 @@ async function updateBadge(tabId) {
     const result = await chrome.storage.local.get(storageKey);
     const annotations = result[storageKey] || [];
     const count = annotations.length;
+    const isActive = activeTabs.has(tabId);
     
     chrome.action.setBadgeText({ 
-      text: count > 0 ? String(count) : '', 
+      text: isActive ? (count > 0 ? String(count) : '●') : (count > 0 ? String(count) : ''),
       tabId 
     });
     chrome.action.setBadgeBackgroundColor({ 
-      color: '#4CAF50', 
+      color: isActive ? '#4CAF50' : '#666',
       tabId 
     });
-  } catch (e) {
-    // Tab might not exist anymore
-  }
+  } catch (e) {}
 }
 
 // Listen for messages
@@ -35,22 +34,24 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   
   switch (type) {
     case 'GET_STATE': {
-      sendResponse({ active: globalActive });
+      const tabId = sender.tab?.id || data?.tabId;
+      sendResponse({ active: activeTabs.has(tabId) });
       break;
     }
     
     case 'SET_STATE': {
-      globalActive = data.active;
-      // Notify ALL tabs
-      chrome.tabs.query({}, (tabs) => {
-        tabs.forEach(tab => {
-          chrome.tabs.sendMessage(tab.id, {
-            type: 'STATE_CHANGED',
-            data: { active: globalActive }
-          }).catch(() => {});
-          updateBadge(tab.id);
-        });
-      });
+      const tabId = data.tabId;
+      if (data.active) {
+        activeTabs.add(tabId);
+      } else {
+        activeTabs.delete(tabId);
+      }
+      // Notify ONLY the target tab
+      chrome.tabs.sendMessage(tabId, {
+        type: 'STATE_CHANGED',
+        data: { active: data.active }
+      }).catch(() => {});
+      updateBadge(tabId);
       sendResponse({ ok: true });
       break;
     }
@@ -63,7 +64,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (tabId) updateBadge(tabId);
         sendResponse({ ok: true });
       });
-      return true; // async
+      return true;
     }
     
     case 'GET_ANNOTATIONS': {
@@ -72,7 +73,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       chrome.storage.local.get(storageKey, (result) => {
         sendResponse({ annotations: result[storageKey] || [] });
       });
-      return true; // async
+      return true;
     }
     
     case 'CLEAR_ANNOTATIONS': {
@@ -83,7 +84,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (tabId) updateBadge(tabId);
         sendResponse({ ok: true });
       });
-      return true; // async
+      return true;
     }
     
     case 'OPEN_SIDE_PANEL': {
@@ -94,11 +95,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
     
     case 'ANNOTATION_UPDATED': {
-      // Broadcast to side panel
-      chrome.runtime.sendMessage({
-        type: 'REFRESH_PANEL',
-        data: data
-      }).catch(() => {});
+      chrome.runtime.sendMessage({ type: 'REFRESH_PANEL', data }).catch(() => {});
       const tabId = sender.tab?.id;
       if (tabId) updateBadge(tabId);
       sendResponse({ ok: true });
@@ -112,14 +109,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   return false;
 });
 
-// When a new tab loads, if global mode is active, notify it
-chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
-  if (changeInfo.status === 'complete' && globalActive) {
-    chrome.tabs.sendMessage(tabId, {
-      type: 'STATE_CHANGED',
-      data: { active: true }
-    }).catch(() => {});
-  }
+// Clean up when tab closes
+chrome.tabs.onRemoved.addListener((tabId) => {
+  activeTabs.delete(tabId);
 });
 
 // Update badge when tab is activated
@@ -127,9 +119,16 @@ chrome.tabs.onActivated.addListener(({ tabId }) => {
   updateBadge(tabId);
 });
 
-// Update badge when tab URL changes
+// Update badge when URL changes
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
-  if (changeInfo.url || changeInfo.status === 'complete') {
+  if (changeInfo.status === 'complete') {
     updateBadge(tabId);
+    // If this tab is active, re-activate overlay after navigation
+    if (activeTabs.has(tabId)) {
+      chrome.tabs.sendMessage(tabId, {
+        type: 'STATE_CHANGED',
+        data: { active: true }
+      }).catch(() => {});
+    }
   }
 });

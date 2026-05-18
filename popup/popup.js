@@ -1,11 +1,11 @@
 // Visual Feedback — Popup Script
 document.addEventListener('DOMContentLoaded', async () => {
-  const toggle = document.getElementById('toggleActive');
+  const btnToggle = document.getElementById('btnToggle');
   const status = document.getElementById('status');
+  const statusText = document.getElementById('statusText');
   const count = document.getElementById('annotationCount');
   const btnCopyMd = document.getElementById('btnCopyMd');
   const btnCopyJson = document.getElementById('btnCopyJson');
-  const btnSidePanel = document.getElementById('btnSidePanel');
   const btnClear = document.getElementById('btnClear');
   const copyFeedback = document.getElementById('copyFeedback');
 
@@ -13,15 +13,16 @@ document.addEventListener('DOMContentLoaded', async () => {
   const tabId = tab.id;
   const tabUrl = tab.url;
 
+  let isActive = false;
+
   // Get current state
   chrome.runtime.sendMessage({ type: 'GET_STATE', data: { tabId } }, (res) => {
-    const isActive = res?.active || false;
-    toggle.checked = isActive;
-    updateStatus(isActive);
+    isActive = res?.active || false;
+    updateUI();
   });
 
   // Load annotations
-  function loadAnnotations() {
+  function refreshAnnotations() {
     chrome.runtime.sendMessage({ type: 'GET_ANNOTATIONS', data: { url: tabUrl } }, (res) => {
       const annotations = res?.annotations || [];
       count.textContent = annotations.length;
@@ -31,23 +32,31 @@ document.addEventListener('DOMContentLoaded', async () => {
       btnClear.disabled = !hasAnnotations;
     });
   }
-  loadAnnotations();
+  refreshAnnotations();
 
-  function updateStatus(isActive) {
+  function updateUI() {
     if (isActive) {
       status.classList.add('active');
-      status.innerHTML = `<span class="count" id="annotationCount">${count.textContent}</span>✅ 已激活 — 去页面标注吧`;
+      statusText.textContent = '✅ 标注中 — 去页面点击元素';
+      btnToggle.textContent = '⏹ 停止标注';
+      btnToggle.className = 'btn btn-stop';
     } else {
       status.classList.remove('active');
-      status.innerHTML = `<span class="count" id="annotationCount">${count.textContent}</span>未激活`;
+      statusText.textContent = '未激活';
+      btnToggle.textContent = '🖱 开始标注';
+      btnToggle.className = 'btn btn-start';
     }
   }
 
-  // Toggle
-  toggle.addEventListener('change', () => {
-    const isActive = toggle.checked;
+  // Toggle button — the main action
+  btnToggle.addEventListener('click', () => {
+    isActive = !isActive;
     chrome.runtime.sendMessage({ type: 'SET_STATE', data: { tabId, active: isActive } });
-    updateStatus(isActive);
+    updateUI();
+    if (isActive) {
+      // Close popup so user can interact with page
+      setTimeout(() => window.close(), 300);
+    }
   });
 
   // Copy as Markdown
@@ -68,15 +77,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   });
 
-  // Open side panel
-  btnSidePanel.addEventListener('click', () => {
-    chrome.runtime.sendMessage({ type: 'OPEN_SIDE_PANEL', data: { tabId } });
-  });
-
   // Clear
   btnClear.addEventListener('click', () => {
     if (!confirm('确定要清除所有注解吗？')) return;
     chrome.runtime.sendMessage({ type: 'CLEAR_ANNOTATIONS', data: { url: tabUrl, tabId } }, () => {
+      // Tell content script to clear its local array + pins
       chrome.tabs.sendMessage(tabId, { type: 'CLEAR_PAGE_ANNOTATIONS' }).catch(() => {});
       count.textContent = '0';
       btnCopyMd.disabled = true;

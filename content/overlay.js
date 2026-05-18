@@ -171,7 +171,11 @@
       thumbsContainer.appendChild(thumb);
     }
 
-    imageBtn.addEventListener('click', () => fileInput.click());
+    imageBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      fileInput.click();
+    });
+    fileInput.addEventListener('click', (e) => e.stopPropagation());
     fileInput.addEventListener('change', async (e) => {
       for (const file of e.target.files) {
         const b64 = await readFileAsBase64(file);
@@ -303,10 +307,12 @@
     chrome.runtime.sendMessage({ type: 'GET_ANNOTATIONS', data: { url: location.href } }, (res) => {
       if (res && res.annotations) {
         annotations = res.annotations;
-        if (active) {
-          redrawPins();
-          updateToolbar();
-        }
+      } else {
+        annotations = [];
+      }
+      if (active) {
+        redrawPins();
+        updateToolbar();
       }
     });
   }
@@ -324,6 +330,8 @@
 
   function onClick(e) {
     if (!active) return;
+    // If popup is open, don't intercept clicks inside it (allows file input, buttons etc.)
+    if (popupEl && popupEl.contains(e.target)) return;
     const el = document.elementFromPoint(e.clientX, e.clientY);
     if (!el || isOverlayElement(el)) return;
     e.preventDefault();
@@ -393,7 +401,11 @@
       annotations = [];
       clearPins();
       updateToolbar();
-      saveAnnotations();
+      // Don't call saveAnnotations() here — storage is already cleared by background
+      sendResponse({ ok: true });
+    } else if (msg.type === 'SYNC_ANNOTATIONS') {
+      // Reload annotations from storage to stay in sync
+      loadAnnotations();
       sendResponse({ ok: true });
     }
   });

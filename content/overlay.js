@@ -13,6 +13,40 @@
   let hoveredEl = null;
   let pinEls = [];
 
+  // --- Console Error Capture ---
+  // Capture recent console errors to include with annotations
+  const capturedErrors = [];
+  const MAX_ERRORS = 20;
+  const originalConsoleError = console.error;
+  console.error = function(...args) {
+    capturedErrors.push({
+      type: 'console.error',
+      message: args.map(a => typeof a === 'object' ? JSON.stringify(a, null, 0).slice(0, 500) : String(a)).join(' '),
+      timestamp: new Date().toISOString(),
+    });
+    if (capturedErrors.length > MAX_ERRORS) capturedErrors.shift();
+    originalConsoleError.apply(console, args);
+  };
+  // Also capture uncaught errors
+  window.addEventListener('error', (e) => {
+    capturedErrors.push({
+      type: 'uncaught',
+      message: e.message || String(e),
+      source: e.filename ? `${e.filename}:${e.lineno}:${e.colno}` : undefined,
+      timestamp: new Date().toISOString(),
+    });
+    if (capturedErrors.length > MAX_ERRORS) capturedErrors.shift();
+  });
+  // Capture unhandled promise rejections
+  window.addEventListener('unhandledrejection', (e) => {
+    capturedErrors.push({
+      type: 'unhandledrejection',
+      message: e.reason?.message || e.reason?.stack || String(e.reason),
+      timestamp: new Date().toISOString(),
+    });
+    if (capturedErrors.length > MAX_ERRORS) capturedErrors.shift();
+  });
+
   // --- DOM Containers ---
   let overlayContainer = null;
   let highlightBox = null;
@@ -82,33 +116,27 @@
     let fiber = getReactFiber(el);
     if (!fiber) return chain;
 
-    // Walk up the fiber tree to find component ancestors
+    // Walk up the entire fiber tree to find all component ancestors
     let current = fiber;
-    let depth = 0;
-    while (current && depth < 10) {
-      // Function/Class components have a tag of 0 (FunctionComponent), 1 (ClassComponent), or 11 (ForwardRef)
+    while (current) {
+      // Function/Class components (tag 0/1/11) and ForwardRef
       if (current.tag === 0 || current.tag === 1 || current.tag === 11) {
-        const name = current.type?.displayName || current.type?.name || null;
-        if (name && !name.startsWith('_')) {
-          const info = { component: name };
-          // _debugSource contains { fileName, lineNumber, columnNumber } in dev mode
-          if (current._debugSource) {
-            info.source = {
-              fileName: current._debugSource.fileName,
-              lineNumber: current._debugSource.lineNumber,
-              columnNumber: current._debugSource.columnNumber,
-            };
+        if (current.type && typeof current.type === 'function') {
+          const name = current.type.displayName || current.type.name || 'Anonymous';
+          if (name !== 'Anonymous') {
+            const info = { component: name };
+            // _debugSource contains { fileName, lineNumber } in dev mode
+            if (current._debugSource) {
+              info.source = {
+                fileName: current._debugSource.fileName,
+                lineNumber: current._debugSource.lineNumber,
+              };
+            }
+            chain.push(info);
           }
-          // _debugOwner for parent component context
-          if (current._debugOwner) {
-            const ownerName = current._debugOwner.type?.displayName || current._debugOwner.type?.name;
-            if (ownerName) info.owner = ownerName;
-          }
-          chain.push(info);
         }
       }
       current = current.return;
-      depth++;
     }
     return chain;
   }
@@ -399,20 +427,16 @@
       const text = textarea.value.trim();
       if (!text && images.length === 0) { closePopup(); return; }
 
-      const info = getComputedInfo(el);
       const sourceMap = getSourceMapping(el);
       const ann = {
-        selector,
+        // Core fields for Claude Code
         tagName: el.tagName.toLowerCase(),
-        className: (el.className && typeof el.className === 'string') ? el.className.trim() : '',
-        elementId: el.id || '',
-        text,
+        text,  // user's annotation/feedback
         images: [...images],
-        computedStyles: info.computedStyles,
-        boundingRect: info.boundingRect,
         createdAt: new Date().toISOString(),
       };
-      // Add source mapping if available
+
+      // Source mapping (most valuable for CC)
       if (sourceMap) {
         if (sourceMap.framework) ann.framework = sourceMap.framework;
         if (sourceMap.component) ann.component = sourceMap.component;
@@ -421,6 +445,18 @@
         if (sourceMap.componentChain) ann.componentChain = sourceMap.componentChain;
         if (sourceMap.attributes) ann.attributes = sourceMap.attributes;
         if (sourceMap.innerText) ann.innerText = sourceMap.innerText;
+      }
+
+      // ID and data-testid (useful for CC)
+      if (el.id) ann.elementId = el.id;
+      if (el.dataset?.testid) ann.testId = el.dataset.testid;
+
+      // Selector as fallback (keep for storage/redraw pins)
+      ann.selector = selector;
+
+      // Console errors captured around this annotation
+      if (capturedErrors.length > 0) {
+        ann.consoleErrors = [...capturedErrors];
       }
       annotations.push(ann);
       saveAnnotations();

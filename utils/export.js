@@ -1,182 +1,164 @@
 // Visual Feedback — Export Utilities
-// Formats annotations as copyable text (Markdown or JSON)
-// Images are NOT included as base64 — only metadata
-// Includes source mapping info (React/Vue component, file, line) for Claude Code
+// Lean export format optimized for Claude Code / AI coding assistants
+// Key fields: route, component chain, text, annotation, errors
+// Noise removed: className, computedStyles, boundingRect, long selectors
 
-function formatSelector(annotation) {
-  return annotation.selector || `${annotation.tagName}${annotation.className ? '.' + annotation.className.split(' ').join('.') : ''}`;
-}
-
-/**
- * Get image info without base64 data
- */
 function getImageInfo(dataUrl) {
   const match = dataUrl.match(/^data:(image\/\w+);base64,/);
   const mimeType = match ? match[1] : 'image/unknown';
   const base64Part = dataUrl.replace(/^data:image\/\w+;base64,/, '');
-  const sizeBytes = Math.round(base64Part.length * 0.75);
-  const sizeKB = (sizeBytes / 1024).toFixed(1);
+  const sizeKB = (Math.round(base64Part.length * 0.75) / 1024).toFixed(1);
   return { mimeType, sizeKB };
 }
 
 /**
- * Export annotations as Markdown (for pasting into Claude Code)
- * Includes source mapping info for fast code location
+ * Export as Markdown — optimized for pasting into Claude Code
  */
 function exportAsMarkdown(url, annotations) {
   if (!annotations || annotations.length === 0) {
-    return '# Visual Feedback Annotations\n\n_No annotations yet._';
+    return '# Visual Feedback\n\n_No annotations._';
   }
+
+  // Extract route path from URL
+  let route = url;
+  try { route = new URL(url).pathname; } catch {}
   
-  let md = `# Visual Feedback Annotations\n`;
-  md += `Page: ${url}\n`;
-  md += `Exported: ${new Date().toLocaleString()}\n`;
-  md += `Total: ${annotations.length} annotations\n\n`;
+  let md = `# Visual Feedback\n`;
+  md += `Route: \`${route}\`\n`;
+  md += `Full URL: ${url}\n`;
+  md += `Time: ${new Date().toLocaleString()}\n`;
+  md += `Annotations: ${annotations.length}\n\n`;
   
-  annotations.forEach((ann, index) => {
-    md += `## Annotation ${index + 1}\n`;
-    md += `- **Element:** \`${formatSelector(ann)}\`\n`;
-    md += `- **Tag:** ${ann.tagName || 'unknown'}`;
-    if (ann.className) {
-      // Only show first few meaningful classes, skip Tailwind noise
-      const classes = ann.className.split(' ').filter(c => !c.includes(':') && !c.includes('[') && c.length < 30).slice(0, 5);
-      if (classes.length > 0) {
-        md += ` | **Classes:** ${classes.join(' ')}`;
-      }
-    }
+  annotations.forEach((ann, i) => {
+    md += `## #${i + 1}`;
+    if (ann.component) md += ` — \`${ann.component}\``;
     md += `\n`;
 
-    // Source mapping — most valuable for Claude Code
-    if (ann.component || ann.sourceFile) {
-      md += `- **📍 Source:**`;
-      if (ann.component) md += ` Component: \`${ann.component}\``;
-      if (ann.sourceFile) {
-        md += ` | File: \`${ann.sourceFile}\``;
-        if (ann.sourceLine) md += `:${ann.sourceLine}`;
-      }
-      md += `\n`;
-    }
-    if (ann.componentChain && ann.componentChain.length > 1) {
-      const chain = ann.componentChain.map(c => {
+    // Component chain (most valuable for CC)
+    if (ann.componentChain && ann.componentChain.length > 0) {
+      const names = ann.componentChain.map(c => {
         let s = c.component;
         if (c.source) s += ` (${c.source.fileName}:${c.source.lineNumber})`;
         return s;
-      }).join(' → ');
-      md += `- **Component chain:** ${chain}\n`;
+      });
+      md += `- **Component chain:** ${names.join(' → ')}\n`;
     }
-    if (ann.framework) {
-      md += `- **Framework:** ${ann.framework}\n`;
+
+    // Source file direct link
+    if (ann.sourceFile) {
+      md += `- **Source:** \`${ann.sourceFile}`;
+      if (ann.sourceLine) md += `:${ann.sourceLine}`;
+      md += `\`\n`;
     }
+
+    // Element text content
+    if (ann.innerText) {
+      md += `- **Element text:** "${ann.innerText}"\n`;
+    }
+
+    // ID / data-testid
+    if (ann.elementId) md += `- **ID:** \`${ann.elementId}\`\n`;
+    if (ann.testId) md += `- **data-testid:** \`${ann.testId}\`\n`;
 
     // data-*/aria-* attributes
     if (ann.attributes && Object.keys(ann.attributes).length > 0) {
-      const attrs = Object.entries(ann.attributes).map(([k, v]) => `${k}="${v}"`).join(', ');
-      md += `- **Attributes:** ${attrs}\n`;
+      const attrs = Object.entries(ann.attributes)
+        .filter(([k]) => k === 'data-testid' || k === 'role' || k.startsWith('aria-label'))
+        .map(([k, v]) => `${k}="${v}"`).join(', ');
+      if (attrs) md += `- **Attributes:** ${attrs}\n`;
     }
 
-    // Inner text
-    if (ann.innerText) {
-      md += `- **Text content:** "${ann.innerText}"\n`;
-    }
-    
-    if (ann.computedStyles) {
-      const styles = ann.computedStyles;
-      const important = ['fontSize', 'color', 'backgroundColor', 'fontWeight', 'padding', 'margin', 'borderRadius', 'display', 'width', 'height'];
-      const styleStr = important
-        .filter(k => styles[k] && styles[k] !== 'none' && styles[k] !== 'normal' && styles[k] !== 'rgba(0, 0, 0, 0)')
-        .map(k => `${k}: ${styles[k]}`)
-        .join(', ');
-      if (styleStr) {
-        md += `- **Current styles:** ${styleStr}\n`;
-      }
-    }
-    
-    if (ann.boundingRect) {
-      const r = ann.boundingRect;
-      md += `- **Size:** ${Math.round(r.width)}×${Math.round(r.height)}px at (${Math.round(r.x)}, ${Math.round(r.y)})\n`;
-    }
-    
+    // User's feedback/annotation
     if (ann.text) {
       md += `- **💬 Feedback:** ${ann.text}\n`;
     }
     
+    // Reference images
     if (ann.images && ann.images.length > 0) {
-      md += `- **Reference images:** ${ann.images.length} attached (see browser extension to view)\n`;
-      ann.images.forEach((img, imgIdx) => {
-        const info = getImageInfo(img);
-        md += `  - Image ${imgIdx + 1}: ${info.mimeType}, ~${info.sizeKB}KB\n`;
+      md += `- **📷 Reference images:** ${ann.images.length} (view in extension)\n`;
+    }
+
+    // Console errors
+    if (ann.consoleErrors && ann.consoleErrors.length > 0) {
+      md += `- **⚠️ Console errors (${ann.consoleErrors.length}):**\n`;
+      ann.consoleErrors.forEach(err => {
+        const msg = err.message.length > 200 ? err.message.slice(0, 200) + '...' : err.message;
+        md += `  - \`[${err.type}]\` ${msg}`;
+        if (err.source) md += ` @ ${err.source}`;
+        md += `\n`;
       });
     }
     
     md += `\n`;
   });
   
-  md += `---\n_Exported by Visual Feedback Chrome Extension_\n`;
   return md;
 }
 
 /**
- * Export annotations as JSON
- * Images are replaced with metadata only
- * Includes source mapping for Claude Code
+ * Export as JSON — lean format for Claude Code
  */
 function exportAsJSON(url, annotations) {
+  let route = url;
+  try { route = new URL(url).pathname; } catch {}
+
   return JSON.stringify({
-    url: url,
+    route,
+    url,
     timestamp: new Date().toISOString(),
     annotationCount: annotations.length,
     annotations: annotations.map(ann => {
-      const entry = {
-        selector: formatSelector(ann),
-        tagName: ann.tagName || 'unknown',
-        id: ann.elementId || '',
-        text: ann.text || '',
-      };
+      const entry = {};
 
-      // Source mapping (most important for Claude Code)
-      if (ann.framework) entry.framework = ann.framework;
+      // Component chain (most important)
+      if (ann.componentChain && ann.componentChain.length > 0) {
+        entry.reactComponentChain = ann.componentChain.map(c => c.component);
+        // Also include source info for first few components
+        const withSource = ann.componentChain.filter(c => c.source).slice(0, 5);
+        if (withSource.length > 0) {
+          entry.sourceLocations = withSource.map(c => ({
+            component: c.component,
+            file: c.source.fileName,
+            line: c.source.lineNumber,
+          }));
+        }
+      }
+
+      // Direct source
       if (ann.component) entry.component = ann.component;
       if (ann.sourceFile) {
         entry.sourceFile = ann.sourceFile;
         if (ann.sourceLine) entry.sourceLine = ann.sourceLine;
       }
-      if (ann.componentChain && ann.componentChain.length > 0) {
-        entry.componentChain = ann.componentChain;
+
+      // Element identification
+      if (ann.innerText) entry.text = ann.innerText;
+      if (ann.elementId) entry.id = ann.elementId;
+      if (ann.testId) entry.testId = ann.testId;
+      entry.tagName = ann.tagName || 'unknown';
+
+      // User annotation
+      if (ann.text) entry.annotation = ann.text;
+
+      // Images (metadata only)
+      if (ann.images && ann.images.length > 0) {
+        entry.imageCount = ann.images.length;
       }
 
-      // Attributes (data-*, aria-*, role)
-      if (ann.attributes && Object.keys(ann.attributes).length > 0) {
-        entry.attributes = ann.attributes;
+      // Console errors
+      if (ann.consoleErrors && ann.consoleErrors.length > 0) {
+        entry.consoleErrors = ann.consoleErrors.map(err => ({
+          type: err.type,
+          message: err.message.length > 300 ? err.message.slice(0, 300) + '...' : err.message,
+          source: err.source || undefined,
+        }));
       }
 
-      // Inner text content
-      if (ann.innerText) entry.innerText = ann.innerText;
-
-      // Styles (keep but less prominent)
-      if (ann.className) {
-        // Filter Tailwind noise
-        const classes = ann.className.split(' ').filter(c => !c.includes(':') && !c.includes('[') && c.length < 30).slice(0, 10);
-        if (classes.length > 0) entry.className = classes.join(' ');
-      }
-      entry.computedStyles = ann.computedStyles || {};
-      entry.boundingRect = ann.boundingRect || {};
-
-      // Images
-      entry.imageCount = (ann.images || []).length;
-      if (entry.imageCount > 0) {
-        entry.images = (ann.images || []).map((img, i) => {
-          const info = getImageInfo(img);
-          return { index: i + 1, type: info.mimeType, sizeKB: info.sizeKB, note: 'View in extension' };
-        });
-      }
-
-      entry.createdAt = ann.createdAt || null;
       return entry;
     })
   }, null, 2);
 }
 
-// Export for use in different contexts
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { exportAsMarkdown, exportAsJSON, formatSelector };
+  module.exports = { exportAsMarkdown, exportAsJSON };
 }

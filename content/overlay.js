@@ -19,6 +19,7 @@
   let tooltipEl = null;
   let toolbarEl = null;
   let popupEl = null;
+  let backdropEl = null; // Full-screen backdrop behind popup to block host page events
 
   // --- Utility ---
   function getSelector(el) {
@@ -123,6 +124,35 @@
     const selector = getSelector(el);
     const images = [];
 
+    // Create a full-screen transparent backdrop that sits between the host page
+    // and our popup. This intercepts ALL mouse/pointer/touch events so the host
+    // page's click-outside handlers (e.g. modal close) never fire while our
+    // popup is open. Clicking the backdrop closes our popup.
+    backdropEl = document.createElement('div');
+    backdropEl.className = '__vf-backdrop __vf-root';
+    backdropEl.style.cssText = `
+      position: fixed; top: 0; left: 0; width: 100vw; height: 100vh;
+      z-index: 2147483650; background: transparent; cursor: default;
+    `;
+    // Block ALL events from reaching the host page
+    const blockEvent = (e) => {
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      e.preventDefault();
+    };
+    ['mousedown', 'mouseup', 'pointerdown', 'pointerup',
+     'touchstart', 'touchend'].forEach(evt => {
+      backdropEl.addEventListener(evt, blockEvent, true);
+    });
+    // Click on backdrop = close popup (capture phase so it fires before anything else)
+    backdropEl.addEventListener('click', (e) => {
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      closePopup();
+    }, true);
+    document.body.appendChild(backdropEl);
+
     popupEl = document.createElement('div');
     popupEl.className = '__vf-popup __vf-fade-in __vf-root';
     // Smart positioning: keep popup fully visible within viewport.
@@ -153,18 +183,16 @@
     popupEl.style.top = top + 'px';
     popupEl.style.left = left + 'px';
 
-    // Prevent events from bubbling OUT of our popup to the host page's
-    // modal/dialog handlers. Use BUBBLING phase (not capture) so events
-    // still propagate normally to child elements (buttons, textarea, etc.)
-    // inside the popup first.
+    // Stop mouse/pointer events from bubbling out of popup to backdrop/host page.
+    // Only for non-click events (click needs to propagate internally for buttons).
     const stopProp = (e) => e.stopPropagation();
     ['mousedown', 'mouseup', 'pointerdown', 'pointerup', 'touchstart', 'touchend',
-     'keyup', 'input', 'focus', 'focusin', 'focusout', 'click'].forEach(evt => {
-      popupEl.addEventListener(evt, stopProp, false); // false = bubbling phase
+     'keyup', 'input', 'focus', 'focusin', 'focusout'].forEach(evt => {
+      popupEl.addEventListener(evt, stopProp, false);
     });
     popupEl.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') e.stopPropagation();
-    }, false); // bubbling phase
+    }, false);
 
     popupEl.innerHTML = `
       <div class="__vf-popup-header">
@@ -280,6 +308,7 @@
   }
 
   function closePopup() {
+    if (backdropEl) { backdropEl.remove(); backdropEl = null; }
     if (popupEl) { popupEl.remove(); popupEl = null; }
   }
 
@@ -376,17 +405,10 @@
 
   function onClick(e) {
     if (!active) return;
-    // When popup is open, allow all interaction inside it (textarea, buttons, file input)
-    if (popupEl) {
-      // Only close if user clicks OUTSIDE the popup (i.e. on the page background)
-      if (!popupEl.contains(e.target) && !isOverlayElement(e.target)) {
-        closePopup();
-      }
-      return;
-    }
-    // Use e.target directly instead of elementFromPoint — this correctly captures
-    // clicks on elements inside modals/dialogs regardless of z-index layering.
-    // elementFromPoint can miss elements behind overlays or return the wrong layer.
+    // When popup is open, the backdrop handles click-outside.
+    // Just ignore everything in this handler.
+    if (popupEl) return;
+    // Normal mode: user clicks an element to annotate
     const el = e.target;
     if (!el || isOverlayElement(el)) return;
     e.preventDefault();

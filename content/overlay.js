@@ -589,6 +589,7 @@
         if (sourceMap.componentChain) ann.componentChain = sourceMap.componentChain;
         if (sourceMap.attributes) ann.attributes = sourceMap.attributes;
         if (sourceMap.innerText) ann.innerText = sourceMap.innerText;
+        if (sourceMap.domPath) ann.domPath = sourceMap.domPath;
       }
 
       // ID and data-testid (useful for CC)

@@ -61,13 +61,18 @@ function render() {
 
   // Bind delete buttons
   listEl.querySelectorAll('.ann-delete').forEach(btn => {
-    btn.addEventListener('click', (e) => {
+    btn.addEventListener('click', async (e) => {
       const idx = parseInt(e.target.dataset.index);
       currentAnnotations.splice(idx, 1);
       chrome.runtime.sendMessage({
         type: 'SAVE_ANNOTATIONS',
         data: { url: currentUrl, annotations: currentAnnotations }
       });
+      // Tell content script to sync from storage so its local array is up-to-date
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (tab) {
+        chrome.tabs.sendMessage(tab.id, { type: 'SYNC_ANNOTATIONS' }).catch(() => {});
+      }
       render();
     });
   });
@@ -105,10 +110,15 @@ btnCopyJson.addEventListener('click', () => {
 });
 
 // Clear
-btnClear.addEventListener('click', () => {
+btnClear.addEventListener('click', async () => {
   if (!confirm('确定清除所有注解？')) return;
   currentAnnotations = [];
   chrome.runtime.sendMessage({ type: 'CLEAR_ANNOTATIONS', data: { url: currentUrl } });
+  // Tell content script to clear its local array too
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (tab) {
+    chrome.tabs.sendMessage(tab.id, { type: 'CLEAR_PAGE_ANNOTATIONS' }).catch(() => {});
+  }
   render();
 });
 

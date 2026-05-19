@@ -106,9 +106,15 @@
   // Extract component tree and source locations from React/Vue fiber/internals
   function getReactFiber(el) {
     // React 16+ uses __reactFiber$ or __reactInternalInstance$ prefix
-    const keys = Object.keys(el);
-    const fiberKey = keys.find(k => k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$'));
-    return fiberKey ? el[fiberKey] : null;
+    // Not all DOM elements have a fiber — walk up the DOM tree to find one
+    let current = el;
+    while (current && current !== document.body && current !== document.documentElement) {
+      const keys = Object.keys(current);
+      const fiberKey = keys.find(k => k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$'));
+      if (fiberKey) return current[fiberKey];
+      current = current.parentElement;
+    }
+    return null;
   }
 
   function getComponentChain(el) {
@@ -119,21 +125,35 @@
     // Walk up the entire fiber tree to find all component ancestors
     let current = fiber;
     while (current) {
-      // Function/Class components (tag 0/1/11) and ForwardRef
-      if (current.tag === 0 || current.tag === 1 || current.tag === 11) {
-        if (current.type && typeof current.type === 'function') {
-          const name = current.type.displayName || current.type.name || 'Anonymous';
-          if (name !== 'Anonymous') {
-            const info = { component: name };
-            // _debugSource contains { fileName, lineNumber } in dev mode
-            if (current._debugSource) {
-              info.source = {
-                fileName: current._debugSource.fileName,
-                lineNumber: current._debugSource.lineNumber,
-              };
+      // Function components (tag 0), Class components (tag 1), ForwardRef (tag 11), Memo (tag 14/15)
+      if (current.tag === 0 || current.tag === 1 || current.tag === 11 || current.tag === 14 || current.tag === 15) {
+        // Get component name from type (handles function, class, memo, forwardRef)
+        let name = null;
+        const type = current.type;
+        if (type) {
+          if (typeof type === 'function') {
+            name = type.displayName || type.name;
+          } else if (typeof type === 'object') {
+            // memo(Component) or forwardRef(Component)
+            name = type.displayName || type.name;
+            if (!name && type.type) {
+              name = type.type.displayName || type.type.name;
             }
-            chain.push(info);
+            if (!name && type.render) {
+              name = type.render.displayName || type.render.name;
+            }
           }
+        }
+        if (name && name !== 'Anonymous' && !name.startsWith('_')) {
+          const info = { component: name };
+          // _debugSource contains { fileName, lineNumber } in dev mode
+          if (current._debugSource) {
+            info.source = {
+              fileName: current._debugSource.fileName,
+              lineNumber: current._debugSource.lineNumber,
+            };
+          }
+          chain.push(info);
         }
       }
       current = current.return;

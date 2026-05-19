@@ -150,18 +150,18 @@
     popupEl.style.top = Math.min(rect.bottom + 10, window.innerHeight - 420) + 'px';
     popupEl.style.left = Math.min(rect.left, window.innerWidth - 380) + 'px';
 
-    // Prevent all events inside popup from being captured by our document-level handlers
-    // or by the host page's modal/dialog event handlers
+    // Prevent events from bubbling OUT of our popup to the host page's
+    // modal/dialog handlers. Use BUBBLING phase (not capture) so events
+    // still propagate normally to child elements (buttons, textarea, etc.)
+    // inside the popup first.
     const stopProp = (e) => e.stopPropagation();
     ['mousedown', 'mouseup', 'pointerdown', 'pointerup', 'touchstart', 'touchend',
-     'keyup', 'input', 'focus', 'focusin', 'focusout'].forEach(evt => {
-      popupEl.addEventListener(evt, stopProp, true);
+     'keyup', 'input', 'focus', 'focusin', 'focusout', 'click'].forEach(evt => {
+      popupEl.addEventListener(evt, stopProp, false); // false = bubbling phase
     });
     popupEl.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') e.stopPropagation();
-    }, true);
-    // Also stop click propagation so host page modal handlers don't interfere
-    popupEl.addEventListener('click', stopProp, true);
+    }, false); // bubbling phase
 
     popupEl.innerHTML = `
       <div class="__vf-popup-header">
@@ -272,30 +272,8 @@
       updateToolbar();
     });
 
-    // Force focus on textarea — use multiple strategies to handle
-    // different browser/framework interference patterns
-    setTimeout(() => {
-      textarea.focus();
-      // Some frameworks (Ant Design, Element UI) steal focus back to their modal.
-      // Re-focus after their handlers have run.
-      setTimeout(() => {
-        if (document.activeElement !== textarea) {
-          textarea.focus();
-        }
-      }, 100);
-    }, 50);
-
-    // Also ensure clicking the textarea always gives it focus,
-    // even if the host page's event handlers interfere
-    textarea.addEventListener('mousedown', (e) => {
-      e.stopPropagation();
-      // Use requestAnimationFrame to focus after the current event cycle
-      requestAnimationFrame(() => textarea.focus());
-    });
-    textarea.addEventListener('click', (e) => {
-      e.stopPropagation();
-      textarea.focus();
-    });
+    // Force focus on textarea with a slight delay
+    setTimeout(() => textarea.focus(), 50);
   }
 
   function closePopup() {

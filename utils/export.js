@@ -51,6 +51,9 @@ function exportAsMarkdown(url, annotations) {
       md += `\`\n`;
     }
 
+    // DOM path (always present as fallback / context)
+    if (ann.domPath) md += `- **DOM path:** \`${ann.domPath}\`\n`;
+
     // Element text content
     if (ann.innerText) {
       md += `- **Element text:** "${ann.innerText}"\n`;
@@ -126,10 +129,14 @@ function exportAsJSON(url, annotations) {
 
       // Direct source
       if (ann.component) entry.component = ann.component;
+      if (ann.framework) entry.framework = ann.framework;
       if (ann.sourceFile) {
         entry.sourceFile = ann.sourceFile;
         if (ann.sourceLine) entry.sourceLine = ann.sourceLine;
       }
+
+      // DOM path (always present)
+      if (ann.domPath) entry.domPath = ann.domPath;
 
       // Element identification
       if (ann.innerText) entry.text = ann.innerText;

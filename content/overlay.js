@@ -230,19 +230,59 @@
     return null;
   }
 
+  // Angular 14+ attaches __ngContext__ (LView) to every element it renders.
+  // window.ng provides getComponent / getOwningComponent in dev builds.
+  function getAngularComponent(el) {
+    // Angular 14+ dev mode
+    if (el.__ngContext__ !== undefined && window.ng) {
+      try {
+        const comp = window.ng.getOwningComponent(el) || window.ng.getComponent(el);
+        if (comp) {
+          const name = comp.constructor?.name;
+          // Angular attaches component class name; skip generic framework names
+          if (name && name !== 'Object') return { component: name };
+        }
+      } catch {}
+    }
+    // Angular 2-13 sometimes has __ngDebugContext__
+    if (el.__ngDebugContext__) {
+      const name = el.__ngDebugContext__?.component?.constructor?.name;
+      if (name) return { component: name };
+    }
+    return null;
+  }
+
+  // Build a readable DOM path for the clicked element (fallback for unknown frameworks).
+  // Returns up to 4 levels of meaningful ancestors, e.g. "main > section > div.card > span"
+  function getDomPath(el) {
+    const parts = [];
+    let cur = el;
+    for (let i = 0; i < 5 && cur && cur !== document.body; i++) {
+      let p = cur.tagName.toLowerCase();
+      if (cur.id) p += `#${cur.id}`;
+      else if (cur.className && typeof cur.className === 'string') {
+        const cls = cur.className.trim().split(/\s+/).filter(c => !c.startsWith('__vf')).slice(0, 2).join('.');
+        if (cls) p += `.${cls}`;
+      }
+      parts.unshift(p);
+      cur = cur.parentElement;
+    }
+    return parts.join(' > ');
+  }
+
   function getSourceMapping(el) {
     const result = {};
 
-    // Try React first
+    // --- React ---
     const reactChain = getComponentChain(el);
     if (reactChain.length > 0) {
       result.framework = 'react';
       result.componentChain = reactChain;
       result.component = reactChain[0].component;
 
-      // Prefer the HostComponent fiber's own _debugSource — it pinpoints the exact
-      // JSX line of the clicked DOM element (e.g. "<button>" in ChildComponent.jsx:10),
-      // which is more precise than the component's entry in its parent.
+      // HostComponent fiber's _debugSource pinpoints the exact JSX line of this DOM
+      // element (e.g. "<button>" at ChildComponent.jsx:10) — more precise than the
+      // component's own _debugSource which points to where it's instantiated.
       const hostFiber = getReactFiber(el);
       if (hostFiber && hostFiber._debugSource) {
         result.sourceFile = normalizeFilePath(hostFiber._debugSource.fileName);
@@ -253,38 +293,63 @@
       }
     }
 
-    // Try Vue
+    // --- Vue ---
     if (!result.framework) {
-      let current = el;
-      while (current && current !== document.body) {
-        const vueInfo = getVueComponent(current);
+      let cur = el;
+      while (cur && cur !== document.body) {
+        const vueInfo = getVueComponent(cur);
         if (vueInfo) {
           result.framework = 'vue';
           result.component = vueInfo.component;
           if (vueInfo.file) result.sourceFile = vueInfo.file;
           break;
         }
-        current = current.parentElement;
+        cur = cur.parentElement;
       }
     }
 
-    // Collect data-* and aria-* attributes for additional context
+    // --- Angular ---
+    if (!result.framework) {
+      let cur = el;
+      while (cur && cur !== document.body) {
+        const ngInfo = getAngularComponent(cur);
+        if (ngInfo) {
+          result.framework = 'angular';
+          result.component = ngInfo.component;
+          break;
+        }
+        cur = cur.parentElement;
+      }
+    }
+
+    // --- Collect data-* / aria-* / role attributes ---
     const dataAttrs = {};
     for (const attr of el.attributes) {
       if (attr.name.startsWith('data-') || attr.name.startsWith('aria-') || attr.name === 'role') {
         dataAttrs[attr.name] = attr.value;
       }
     }
-    if (Object.keys(dataAttrs).length > 0) {
-      result.attributes = dataAttrs;
-    }
+    if (Object.keys(dataAttrs).length > 0) result.attributes = dataAttrs;
 
-    // Get innerText (truncated)
+    // --- innerText ---
     const text = el.innerText?.trim();
-    if (text && text.length <= 200) {
-      result.innerText = text;
-    } else if (text) {
-      result.innerText = text.slice(0, 200) + '...';
+    if (text && text.length <= 200) result.innerText = text;
+    else if (text) result.innerText = text.slice(0, 200) + '...';
+
+    // --- DOM path fallback (always include for context) ---
+    result.domPath = getDomPath(el);
+
+    // Diagnostic: log to console when no framework detected so devs can check what
+    // properties are on the element and verify the framework is running in dev mode.
+    if (!result.framework) {
+      const reactKeys = Object.keys(el).filter(k => k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$'));
+      const vueKeys = Object.keys(el).filter(k => k.startsWith('__vue'));
+      const ngKeys = Object.keys(el).filter(k => k.startsWith('__ng'));
+      console.log('[VisualFeedback] No framework detected on <' + el.tagName.toLowerCase() + '>. ' +
+        'React fiber keys: ' + (reactKeys.length ? reactKeys.join(', ') : 'none') + ', ' +
+        'Vue keys: ' + (vueKeys.length ? vueKeys.join(', ') : 'none') + ', ' +
+        'Angular keys: ' + (ngKeys.length ? ngKeys.join(', ') : 'none') + '. ' +
+        'If your app uses React/Vue/Angular dev mode, reload the extension after starting the dev server.');
     }
 
     return Object.keys(result).length > 0 ? result : null;

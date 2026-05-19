@@ -117,6 +117,28 @@
   }
 
   // --- Annotation Popup ---
+  // Find the best container to mount our popup into.
+  // If the target element is inside a modal/dialog (native <dialog>, or role="dialog",
+  // or common framework modal classes), mount inside it so the popup isn't blocked
+  // by the dialog's top-layer or overlay backdrop.
+  function findPopupMountPoint(el) {
+    // Check for native <dialog> (especially showModal which creates a top-layer)
+    const dialog = el.closest('dialog');
+    if (dialog) return dialog;
+    // Check for ARIA dialogs and common framework modals
+    const ariaDialog = el.closest('[role="dialog"], [role="alertdialog"]');
+    if (ariaDialog) return ariaDialog;
+    // Common CSS framework modal containers
+    const frameworkModal = el.closest(
+      '.modal, .ant-modal, .ant-modal-wrap, .el-dialog, .el-overlay, ' +
+      '.MuiDialog-root, .MuiModal-root, .v-dialog, .v-overlay, ' +
+      '[class*="modal"], [class*="Modal"], [class*="dialog"], [class*="Dialog"]'
+    );
+    if (frameworkModal) return frameworkModal;
+    // Default: body
+    return document.body;
+  }
+
   function showPopup(el) {
     closePopup();
     const rect = el.getBoundingClientRect();
@@ -129,14 +151,17 @@
     popupEl.style.left = Math.min(rect.left, window.innerWidth - 380) + 'px';
 
     // Prevent all events inside popup from being captured by our document-level handlers
-    popupEl.addEventListener('mousedown', (e) => e.stopPropagation(), true);
-    popupEl.addEventListener('mouseup', (e) => e.stopPropagation(), true);
+    // or by the host page's modal/dialog event handlers
+    const stopProp = (e) => e.stopPropagation();
+    ['mousedown', 'mouseup', 'pointerdown', 'pointerup', 'touchstart', 'touchend',
+     'keyup', 'input', 'focus', 'focusin', 'focusout'].forEach(evt => {
+      popupEl.addEventListener(evt, stopProp, true);
+    });
     popupEl.addEventListener('keydown', (e) => {
-      // Only stop propagation for non-shortcut keys so Escape still works
       if (e.key !== 'Escape') e.stopPropagation();
     }, true);
-    popupEl.addEventListener('keyup', (e) => e.stopPropagation(), true);
-    popupEl.addEventListener('input', (e) => e.stopPropagation(), true);
+    // Also stop click propagation so host page modal handlers don't interfere
+    popupEl.addEventListener('click', stopProp, true);
 
     popupEl.innerHTML = `
       <div class="__vf-popup-header">
@@ -157,7 +182,10 @@
       </div>
     `;
 
-    document.body.appendChild(popupEl);
+    // Mount popup inside the same dialog/modal container as the target element,
+    // so it's not blocked by the dialog's top-layer or backdrop overlay.
+    const mountPoint = findPopupMountPoint(el);
+    mountPoint.appendChild(popupEl);
 
     const textarea = popupEl.querySelector('.__vf-textarea');
     const imageArea = popupEl.querySelector('.__vf-image-area');
@@ -244,7 +272,30 @@
       updateToolbar();
     });
 
-    setTimeout(() => textarea.focus(), 50);
+    // Force focus on textarea — use multiple strategies to handle
+    // different browser/framework interference patterns
+    setTimeout(() => {
+      textarea.focus();
+      // Some frameworks (Ant Design, Element UI) steal focus back to their modal.
+      // Re-focus after their handlers have run.
+      setTimeout(() => {
+        if (document.activeElement !== textarea) {
+          textarea.focus();
+        }
+      }, 100);
+    }, 50);
+
+    // Also ensure clicking the textarea always gives it focus,
+    // even if the host page's event handlers interfere
+    textarea.addEventListener('mousedown', (e) => {
+      e.stopPropagation();
+      // Use requestAnimationFrame to focus after the current event cycle
+      requestAnimationFrame(() => textarea.focus());
+    });
+    textarea.addEventListener('click', (e) => {
+      e.stopPropagation();
+      textarea.focus();
+    });
   }
 
   function closePopup() {

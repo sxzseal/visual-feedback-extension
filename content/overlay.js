@@ -332,7 +332,9 @@
     if (!active) return;
     // When popup is open, don't interfere with user interaction at all
     if (popupEl) { hideHighlight(); return; }
-    const el = document.elementFromPoint(e.clientX, e.clientY);
+    // Use e.target for hover detection — works correctly even inside
+    // modals/dialogs with high z-index or overlay backdrops
+    const el = e.target;
     if (!el || isOverlayElement(el)) { hideHighlight(); return; }
     if (el !== hoveredEl) {
       hoveredEl = el;
@@ -350,7 +352,10 @@
       }
       return;
     }
-    const el = document.elementFromPoint(e.clientX, e.clientY);
+    // Use e.target directly instead of elementFromPoint — this correctly captures
+    // clicks on elements inside modals/dialogs regardless of z-index layering.
+    // elementFromPoint can miss elements behind overlays or return the wrong layer.
+    const el = e.target;
     if (!el || isOverlayElement(el)) return;
     e.preventDefault();
     e.stopPropagation();

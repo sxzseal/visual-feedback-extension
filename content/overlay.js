@@ -105,13 +105,20 @@
   // --- React/Vue Source Mapping ---
 
   // Normalize source file paths to project-relative paths.
-  // _debugSource.fileName can be:
+  // Handles:
   //   - Absolute: /Users/xxx/project/src/components/Button.tsx  (Vite dev)
   //   - webpack:///./src/components/Button.tsx                  (Webpack dev)
   //   - webpack://projectname/./src/components/Button.tsx
+  //   - http://localhost:3000/src/...?t=123  (Vite HMR URL, React 19 _debugStack)
   // We want: src/components/Button.tsx
   function normalizeFilePath(raw) {
     if (!raw) return raw;
+    // Strip Vite HMR dev server URL: http(s)://host:port/path?t=...
+    if (/^https?:\/\//.test(raw)) {
+      let p = raw.replace(/^https?:\/\/[^/]+\//, '').replace(/\?[^?]*$/, '');
+      p = p.replace(/^\.\//, '');
+      return p;
+    }
     // Strip webpack:// prefix (with optional project name segment)
     let p = raw.replace(/^webpack:\/\/[^/]*\//, '');
     // Strip leading ./
@@ -125,6 +132,26 @@
     // Strip query strings added by some HMR setups (e.g. ?t=1234)
     p = p.replace(/\?[^?]*$/, '');
     return p;
+  }
+
+  // Parse React 19's _debugStack (an Error object) to extract { fileName, lineNumber }.
+  // Stack format: "Error: react-stack-top-frame\n    at ComponentName (url:line:col)\n    at ..."
+  // We skip node_modules and framework internals to find the first user-code frame.
+  function parseDebugStack(stack) {
+    if (!stack) return null;
+    const stackStr = (stack instanceof Error ? stack.stack : String(stack)) || '';
+    for (const line of stackStr.split('\n')) {
+      if (!line.includes(' at ')) continue;
+      if (line.includes('node_modules') || line.includes('jsxDEV') ||
+          line.includes('react_stack') || line.includes('react-dom')) continue;
+      // at Name (url:line:col)
+      const m1 = line.match(/at\s+\S+\s+\((.+):(\d+):\d+\)/);
+      if (m1) return { fileName: normalizeFilePath(m1[1]), lineNumber: parseInt(m1[2]) };
+      // at url:line:col  (anonymous)
+      const m2 = line.match(/at\s+(.+):(\d+):\d+$/);
+      if (m2) return { fileName: normalizeFilePath(m2[1]), lineNumber: parseInt(m2[2]) };
+    }
+    return null;
   }
 
   // Extract component name from a React fiber node
@@ -179,12 +206,11 @@
       const name = extractFiberName(directOwner);
       if (name && !FRAMEWORK_NOISE.has(name)) {
         const info = { component: name };
-        if (directOwner._debugSource) {
-          info.source = {
-            fileName: normalizeFilePath(directOwner._debugSource.fileName),
-            lineNumber: directOwner._debugSource.lineNumber,
-          };
-        }
+        // _debugSource: React ≤18   _debugStack: React 19+
+        const src = directOwner._debugSource
+          ? { fileName: normalizeFilePath(directOwner._debugSource.fileName), lineNumber: directOwner._debugSource.lineNumber }
+          : parseDebugStack(directOwner._debugStack);
+        if (src) info.source = src;
         chain.push(info);
         seen.add(name);
       }
@@ -201,12 +227,10 @@
         if (name && !seen.has(name) && !FRAMEWORK_NOISE.has(name)) {
           seen.add(name);
           const info = { component: name };
-          if (current._debugSource) {
-            info.source = {
-              fileName: normalizeFilePath(current._debugSource.fileName),
-              lineNumber: current._debugSource.lineNumber,
-            };
-          }
+          const src = current._debugSource
+            ? { fileName: normalizeFilePath(current._debugSource.fileName), lineNumber: current._debugSource.lineNumber }
+            : parseDebugStack(current._debugStack);
+          if (src) info.source = src;
           chain.push(info);
         }
       }
@@ -280,13 +304,17 @@
       result.componentChain = reactChain;
       result.component = reactChain[0].component;
 
-      // HostComponent fiber's _debugSource pinpoints the exact JSX line of this DOM
-      // element (e.g. "<button>" at ChildComponent.jsx:10) — more precise than the
-      // component's own _debugSource which points to where it's instantiated.
+      // HostComponent fiber's _debugSource/_debugStack pinpoints the exact JSX line
+      // of this DOM element — more precise than the component's own source.
       const hostFiber = getReactFiber(el);
-      if (hostFiber && hostFiber._debugSource) {
-        result.sourceFile = normalizeFilePath(hostFiber._debugSource.fileName);
-        result.sourceLine = hostFiber._debugSource.lineNumber;
+      const hostSrc = hostFiber && (
+        hostFiber._debugSource
+          ? { fileName: normalizeFilePath(hostFiber._debugSource.fileName), lineNumber: hostFiber._debugSource.lineNumber }
+          : parseDebugStack(hostFiber._debugStack)
+      );
+      if (hostSrc) {
+        result.sourceFile = hostSrc.fileName;
+        result.sourceLine = hostSrc.lineNumber;
       } else if (reactChain[0].source) {
         result.sourceFile = reactChain[0].source.fileName;
         result.sourceLine = reactChain[0].source.lineNumber;
@@ -420,6 +448,7 @@
     backdropEl.style.cssText = `
       position: fixed; top: 0; left: 0; width: 100vw; height: 100vh;
       z-index: 2147483650; background: transparent; cursor: default;
+      pointer-events: auto;
     `;
     // Block ALL events from reaching the host page
     const blockEvent = (e) => {
@@ -469,6 +498,7 @@
 
     popupEl.style.top = top + 'px';
     popupEl.style.left = left + 'px';
+    popupEl.style.zIndex = '2147483660';
 
     // Stop mouse/pointer events from bubbling out of popup to backdrop/host page.
     // Only for non-click events (click needs to propagate internally for buttons).

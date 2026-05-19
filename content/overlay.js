@@ -128,6 +128,16 @@
     popupEl.style.top = Math.min(rect.bottom + 10, window.innerHeight - 420) + 'px';
     popupEl.style.left = Math.min(rect.left, window.innerWidth - 380) + 'px';
 
+    // Prevent all events inside popup from being captured by our document-level handlers
+    popupEl.addEventListener('mousedown', (e) => e.stopPropagation(), true);
+    popupEl.addEventListener('mouseup', (e) => e.stopPropagation(), true);
+    popupEl.addEventListener('keydown', (e) => {
+      // Only stop propagation for non-shortcut keys so Escape still works
+      if (e.key !== 'Escape') e.stopPropagation();
+    }, true);
+    popupEl.addEventListener('keyup', (e) => e.stopPropagation(), true);
+    popupEl.addEventListener('input', (e) => e.stopPropagation(), true);
+
     popupEl.innerHTML = `
       <div class="__vf-popup-header">
         <span class="__vf-popup-title">📌 添加注解</span>
@@ -320,6 +330,8 @@
   // --- Event Handlers ---
   function onMouseMove(e) {
     if (!active) return;
+    // When popup is open, don't interfere with user interaction at all
+    if (popupEl) { hideHighlight(); return; }
     const el = document.elementFromPoint(e.clientX, e.clientY);
     if (!el || isOverlayElement(el)) { hideHighlight(); return; }
     if (el !== hoveredEl) {
@@ -330,8 +342,14 @@
 
   function onClick(e) {
     if (!active) return;
-    // If popup is open, don't intercept clicks inside it (allows file input, buttons etc.)
-    if (popupEl && popupEl.contains(e.target)) return;
+    // When popup is open, allow all interaction inside it (textarea, buttons, file input)
+    if (popupEl) {
+      // Only close if user clicks OUTSIDE the popup (i.e. on the page background)
+      if (!popupEl.contains(e.target) && !isOverlayElement(e.target)) {
+        closePopup();
+      }
+      return;
+    }
     const el = document.elementFromPoint(e.clientX, e.clientY);
     if (!el || isOverlayElement(el)) return;
     e.preventDefault();

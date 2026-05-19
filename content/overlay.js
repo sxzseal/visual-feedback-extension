@@ -147,8 +147,33 @@
 
     popupEl = document.createElement('div');
     popupEl.className = '__vf-popup __vf-fade-in __vf-root';
-    popupEl.style.top = Math.min(rect.bottom + 10, window.innerHeight - 420) + 'px';
-    popupEl.style.left = Math.min(rect.left, window.innerWidth - 380) + 'px';
+    // Smart positioning: keep popup fully visible within viewport.
+    // popup dimensions: ~360px wide, ~420px max height
+    const popupW = 360;
+    const popupH = 420;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const gap = 10; // gap between element and popup
+
+    // Prefer below the element; if not enough space, try above; last resort: clamp
+    let top = rect.bottom + gap;
+    if (top + popupH > vh) {
+      // Try above
+      if (rect.top - gap - popupH > 0) {
+        top = rect.top - gap - popupH;
+      } else {
+        // Clamp to viewport
+        top = Math.max(10, vh - popupH - 10);
+      }
+    }
+
+    // Prefer aligned to element left; clamp to viewport
+    let left = rect.left;
+    if (left + popupW > vw) left = vw - popupW - 10;
+    if (left < 10) left = 10;
+
+    popupEl.style.top = top + 'px';
+    popupEl.style.left = left + 'px';
 
     // Prevent events from bubbling OUT of our popup to the host page's
     // modal/dialog handlers. Use BUBBLING phase (not capture) so events

@@ -103,10 +103,58 @@
   }
 
   // --- React/Vue Source Mapping ---
-  // Extract component tree and source locations from React/Vue fiber/internals
+
+  // Normalize source file paths to project-relative paths.
+  // _debugSource.fileName can be:
+  //   - Absolute: /Users/xxx/project/src/components/Button.tsx  (Vite dev)
+  //   - webpack:///./src/components/Button.tsx                  (Webpack dev)
+  //   - webpack://projectname/./src/components/Button.tsx
+  // We want: src/components/Button.tsx
+  function normalizeFilePath(raw) {
+    if (!raw) return raw;
+    // Strip webpack:// prefix (with optional project name segment)
+    let p = raw.replace(/^webpack:\/\/[^/]*\//, '');
+    // Strip leading ./
+    p = p.replace(/^\.\//, '');
+    // For absolute paths, extract the relative portion starting from a
+    // known source directory marker
+    if (p.startsWith('/')) {
+      const m = p.match(/\/((?:src|app|pages|components|lib|utils|features|modules|views|hooks|stores|services|api|types|config)\/.+)$/);
+      if (m) return m[1];
+    }
+    // Strip query strings added by some HMR setups (e.g. ?t=1234)
+    p = p.replace(/\?[^?]*$/, '');
+    return p;
+  }
+
+  // Extract component name from a React fiber node
+  function extractFiberName(fiberNode) {
+    const type = fiberNode.type;
+    if (!type) return null;
+    let name = null;
+    if (typeof type === 'function') {
+      name = type.displayName || type.name;
+    } else if (typeof type === 'object') {
+      name = type.displayName || type.name;
+      if (!name && type.type) name = type.type.displayName || type.type.name;
+      if (!name && type.render) name = type.render.displayName || type.render.name;
+    }
+    if (!name || name === 'Anonymous' || name.startsWith('_')) return null;
+    return name;
+  }
+
+  // Noise components that add no navigation value in the chain
+  const FRAMEWORK_NOISE = new Set([
+    'BrowserRouter', 'HashRouter', 'MemoryRouter', 'Router', 'Routes', 'Route',
+    'Switch', 'Redirect', 'Link', 'NavLink',
+    'Provider', 'Consumer', 'ContextProvider', 'ContextConsumer',
+    'Suspense', 'SuspenseList', 'StrictMode', 'Fragment', 'Profiler',
+    'ErrorBoundary', 'QueryClientProvider', 'ReactQueryCacheProvider',
+    'ThemeProvider', 'StylesProvider', 'CacheProvider',
+    'I18nextProvider', 'IntlProvider',
+  ]);
+
   function getReactFiber(el) {
-    // React 16+ uses __reactFiber$ or __reactInternalInstance$ prefix
-    // Not all DOM elements have a fiber — walk up the DOM tree to find one
     let current = el;
     while (current && current !== document.body && current !== document.documentElement) {
       const keys = Object.keys(current);
@@ -119,37 +167,43 @@
 
   function getComponentChain(el) {
     const chain = [];
+    const seen = new Set();
     let fiber = getReactFiber(el);
     if (!fiber) return chain;
 
-    // Walk up the entire fiber tree to find all component ancestors
+    // First, check _debugOwner on the immediate fiber — it directly points to the
+    // component that wrote the JSX for this element, making it the most accurate
+    // source location for the clicked element.
+    const directOwner = fiber._debugOwner;
+    if (directOwner) {
+      const name = extractFiberName(directOwner);
+      if (name && !FRAMEWORK_NOISE.has(name)) {
+        const info = { component: name };
+        if (directOwner._debugSource) {
+          info.source = {
+            fileName: normalizeFilePath(directOwner._debugSource.fileName),
+            lineNumber: directOwner._debugSource.lineNumber,
+          };
+        }
+        chain.push(info);
+        seen.add(name);
+      }
+    }
+
+    // Walk up the fiber tree to build the full ancestor component chain.
+    // Tags: 0=FunctionComponent, 1=ClassComponent, 2=IndeterminateComponent,
+    //       11=ForwardRef, 14=MemoComponent, 15=SimpleMemoComponent
     let current = fiber;
     while (current) {
-      // Function components (tag 0), Class components (tag 1), ForwardRef (tag 11), Memo (tag 14/15)
-      if (current.tag === 0 || current.tag === 1 || current.tag === 11 || current.tag === 14 || current.tag === 15) {
-        // Get component name from type (handles function, class, memo, forwardRef)
-        let name = null;
-        const type = current.type;
-        if (type) {
-          if (typeof type === 'function') {
-            name = type.displayName || type.name;
-          } else if (typeof type === 'object') {
-            // memo(Component) or forwardRef(Component)
-            name = type.displayName || type.name;
-            if (!name && type.type) {
-              name = type.type.displayName || type.type.name;
-            }
-            if (!name && type.render) {
-              name = type.render.displayName || type.render.name;
-            }
-          }
-        }
-        if (name && name !== 'Anonymous' && !name.startsWith('_')) {
+      if (current.tag === 0 || current.tag === 1 || current.tag === 2 ||
+          current.tag === 11 || current.tag === 14 || current.tag === 15) {
+        const name = extractFiberName(current);
+        if (name && !seen.has(name) && !FRAMEWORK_NOISE.has(name)) {
+          seen.add(name);
           const info = { component: name };
-          // _debugSource contains { fileName, lineNumber } in dev mode
           if (current._debugSource) {
             info.source = {
-              fileName: current._debugSource.fileName,
+              fileName: normalizeFilePath(current._debugSource.fileName),
               lineNumber: current._debugSource.lineNumber,
             };
           }
@@ -162,17 +216,15 @@
   }
 
   function getVueComponent(el) {
-    // Vue 3: __vueParentComponent or __vue_app__
     if (el.__vueParentComponent) {
       const instance = el.__vueParentComponent;
       const name = instance.type?.name || instance.type?.__name || null;
-      const file = instance.type?.__file || null;
+      const file = normalizeFilePath(instance.type?.__file || null);
       if (name || file) return { component: name, file };
     }
-    // Vue 2: __vue__
     if (el.__vue__) {
       const name = el.__vue__.$options?.name || el.__vue__.$options?._componentTag;
-      const file = el.__vue__.$options?.__file;
+      const file = normalizeFilePath(el.__vue__.$options?.__file || null);
       if (name || file) return { component: name, file };
     }
     return null;
@@ -186,9 +238,16 @@
     if (reactChain.length > 0) {
       result.framework = 'react';
       result.componentChain = reactChain;
-      // The first entry is the closest component
       result.component = reactChain[0].component;
-      if (reactChain[0].source) {
+
+      // Prefer the HostComponent fiber's own _debugSource — it pinpoints the exact
+      // JSX line of the clicked DOM element (e.g. "<button>" in ChildComponent.jsx:10),
+      // which is more precise than the component's entry in its parent.
+      const hostFiber = getReactFiber(el);
+      if (hostFiber && hostFiber._debugSource) {
+        result.sourceFile = normalizeFilePath(hostFiber._debugSource.fileName);
+        result.sourceLine = hostFiber._debugSource.lineNumber;
+      } else if (reactChain[0].source) {
         result.sourceFile = reactChain[0].source.fileName;
         result.sourceLine = reactChain[0].source.lineNumber;
       }

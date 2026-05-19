@@ -117,28 +117,6 @@
   }
 
   // --- Annotation Popup ---
-  // Find the best container to mount our popup into.
-  // If the target element is inside a modal/dialog (native <dialog>, or role="dialog",
-  // or common framework modal classes), mount inside it so the popup isn't blocked
-  // by the dialog's top-layer or overlay backdrop.
-  function findPopupMountPoint(el) {
-    // Check for native <dialog> (especially showModal which creates a top-layer)
-    const dialog = el.closest('dialog');
-    if (dialog) return dialog;
-    // Check for ARIA dialogs and common framework modals
-    const ariaDialog = el.closest('[role="dialog"], [role="alertdialog"]');
-    if (ariaDialog) return ariaDialog;
-    // Common CSS framework modal containers
-    const frameworkModal = el.closest(
-      '.modal, .ant-modal, .ant-modal-wrap, .el-dialog, .el-overlay, ' +
-      '.MuiDialog-root, .MuiModal-root, .v-dialog, .v-overlay, ' +
-      '[class*="modal"], [class*="Modal"], [class*="dialog"], [class*="Dialog"]'
-    );
-    if (frameworkModal) return frameworkModal;
-    // Default: body
-    return document.body;
-  }
-
   function showPopup(el) {
     closePopup();
     const rect = el.getBoundingClientRect();
@@ -207,10 +185,10 @@
       </div>
     `;
 
-    // Mount popup inside the same dialog/modal container as the target element,
-    // so it's not blocked by the dialog's top-layer or backdrop overlay.
-    const mountPoint = findPopupMountPoint(el);
-    mountPoint.appendChild(popupEl);
+    // Always mount to document.body — position:fixed is relative to viewport
+    // and works reliably here. Avoids issues with modal containers that have
+    // transform/will-change which break fixed positioning.
+    document.body.appendChild(popupEl);
 
     const textarea = popupEl.querySelector('.__vf-textarea');
     const imageArea = popupEl.querySelector('.__vf-image-area');

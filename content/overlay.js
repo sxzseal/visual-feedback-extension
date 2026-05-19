@@ -68,6 +68,121 @@
     };
   }
 
+  // --- React/Vue Source Mapping ---
+  // Extract component tree and source locations from React/Vue fiber/internals
+  function getReactFiber(el) {
+    // React 16+ uses __reactFiber$ or __reactInternalInstance$ prefix
+    const keys = Object.keys(el);
+    const fiberKey = keys.find(k => k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$'));
+    return fiberKey ? el[fiberKey] : null;
+  }
+
+  function getComponentChain(el) {
+    const chain = [];
+    let fiber = getReactFiber(el);
+    if (!fiber) return chain;
+
+    // Walk up the fiber tree to find component ancestors
+    let current = fiber;
+    let depth = 0;
+    while (current && depth < 10) {
+      // Function/Class components have a tag of 0 (FunctionComponent), 1 (ClassComponent), or 11 (ForwardRef)
+      if (current.tag === 0 || current.tag === 1 || current.tag === 11) {
+        const name = current.type?.displayName || current.type?.name || null;
+        if (name && !name.startsWith('_')) {
+          const info = { component: name };
+          // _debugSource contains { fileName, lineNumber, columnNumber } in dev mode
+          if (current._debugSource) {
+            info.source = {
+              fileName: current._debugSource.fileName,
+              lineNumber: current._debugSource.lineNumber,
+              columnNumber: current._debugSource.columnNumber,
+            };
+          }
+          // _debugOwner for parent component context
+          if (current._debugOwner) {
+            const ownerName = current._debugOwner.type?.displayName || current._debugOwner.type?.name;
+            if (ownerName) info.owner = ownerName;
+          }
+          chain.push(info);
+        }
+      }
+      current = current.return;
+      depth++;
+    }
+    return chain;
+  }
+
+  function getVueComponent(el) {
+    // Vue 3: __vueParentComponent or __vue_app__
+    if (el.__vueParentComponent) {
+      const instance = el.__vueParentComponent;
+      const name = instance.type?.name || instance.type?.__name || null;
+      const file = instance.type?.__file || null;
+      if (name || file) return { component: name, file };
+    }
+    // Vue 2: __vue__
+    if (el.__vue__) {
+      const name = el.__vue__.$options?.name || el.__vue__.$options?._componentTag;
+      const file = el.__vue__.$options?.__file;
+      if (name || file) return { component: name, file };
+    }
+    return null;
+  }
+
+  function getSourceMapping(el) {
+    const result = {};
+
+    // Try React first
+    const reactChain = getComponentChain(el);
+    if (reactChain.length > 0) {
+      result.framework = 'react';
+      result.componentChain = reactChain;
+      // The first entry is the closest component
+      result.component = reactChain[0].component;
+      if (reactChain[0].source) {
+        result.sourceFile = reactChain[0].source.fileName;
+        result.sourceLine = reactChain[0].source.lineNumber;
+      }
+    }
+
+    // Try Vue
+    if (!result.framework) {
+      let current = el;
+      while (current && current !== document.body) {
+        const vueInfo = getVueComponent(current);
+        if (vueInfo) {
+          result.framework = 'vue';
+          result.component = vueInfo.component;
+          if (vueInfo.file) result.sourceFile = vueInfo.file;
+          break;
+        }
+        current = current.parentElement;
+      }
+    }
+
+    // Collect data-* and aria-* attributes for additional context
+    const dataAttrs = {};
+    for (const attr of el.attributes) {
+      if (attr.name.startsWith('data-') || attr.name.startsWith('aria-') || attr.name === 'role') {
+        dataAttrs[attr.name] = attr.value;
+      }
+    }
+    if (Object.keys(dataAttrs).length > 0) {
+      result.attributes = dataAttrs;
+    }
+
+    // Get innerText (truncated)
+    const text = el.innerText?.trim();
+    if (text && text.length <= 200) {
+      result.innerText = text;
+    } else if (text) {
+      result.innerText = text.slice(0, 200) + '...';
+    }
+
+    return Object.keys(result).length > 0 ? result : null;
+  }
+
   function isOverlayElement(el) {
     if (!el) return false;
     return el.closest && el.closest('.__vf-root, .__vf-popup, .__vf-toolbar, .__vf-tooltip');
@@ -285,6 +400,7 @@
       if (!text && images.length === 0) { closePopup(); return; }
 
       const info = getComputedInfo(el);
+      const sourceMap = getSourceMapping(el);
       const ann = {
         selector,
         tagName: el.tagName.toLowerCase(),
@@ -296,6 +412,16 @@
         boundingRect: info.boundingRect,
         createdAt: new Date().toISOString(),
       };
+      // Add source mapping if available
+      if (sourceMap) {
+        if (sourceMap.framework) ann.framework = sourceMap.framework;
+        if (sourceMap.component) ann.component = sourceMap.component;
+        if (sourceMap.sourceFile) ann.sourceFile = sourceMap.sourceFile;
+        if (sourceMap.sourceLine) ann.sourceLine = sourceMap.sourceLine;
+        if (sourceMap.componentChain) ann.componentChain = sourceMap.componentChain;
+        if (sourceMap.attributes) ann.attributes = sourceMap.attributes;
+        if (sourceMap.innerText) ann.innerText = sourceMap.innerText;
+      }
       annotations.push(ann);
       saveAnnotations();
       addPin(el, images.length > 0, annotations.length);

@@ -440,9 +440,8 @@
     const images = [];
 
     // Create a full-screen transparent backdrop that sits between the host page
-    // and our popup. This intercepts ALL mouse/pointer/touch events so the host
-    // page's click-outside handlers (e.g. modal close) never fire while our
-    // popup is open. Clicking the backdrop closes our popup.
+    // and our popup. This prevents host page interaction while popup is open.
+    // Clicking the backdrop closes our popup.
     backdropEl = document.createElement('div');
     backdropEl.className = '__vf-backdrop __vf-root';
     backdropEl.style.cssText = `
@@ -450,22 +449,27 @@
       z-index: 2147483650; background: transparent; cursor: default;
       pointer-events: auto;
     `;
-    // Block ALL events from reaching the host page
-    const blockEvent = (e) => {
-      e.stopPropagation();
-      e.stopImmediatePropagation();
-      e.preventDefault();
+    // Only block events directly on backdrop, not on popup
+    const blockBackdropEvent = (e) => {
+      // Only block if target is backdrop itself (not popup or its children)
+      if (e.target === backdropEl) {
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        e.preventDefault();
+      }
     };
     ['mousedown', 'mouseup', 'pointerdown', 'pointerup',
      'touchstart', 'touchend'].forEach(evt => {
-      backdropEl.addEventListener(evt, blockEvent, true);
+      backdropEl.addEventListener(evt, blockBackdropEvent, true);
     });
-    // Click on backdrop = close popup (capture phase so it fires before anything else)
+    // Click on backdrop = close popup (check target to avoid closing on popup)
     backdropEl.addEventListener('click', (e) => {
-      e.stopPropagation();
-      e.stopImmediatePropagation();
-      e.preventDefault();
-      closePopup();
+      if (e.target === backdropEl) {
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        e.preventDefault();
+        closePopup();
+      }
     }, true);
     document.body.appendChild(backdropEl);
 
@@ -500,16 +504,22 @@
     popupEl.style.left = left + 'px';
     popupEl.style.zIndex = '2147483660';
 
-    // Stop mouse/pointer events from bubbling out of popup to backdrop/host page.
-    // Only for non-click events (click needs to propagate internally for buttons).
-    const stopProp = (e) => e.stopPropagation();
-    ['mousedown', 'mouseup', 'pointerdown', 'pointerup', 'touchstart', 'touchend',
-     'keyup', 'input', 'focus', 'focusin', 'focusout'].forEach(evt => {
-      popupEl.addEventListener(evt, stopProp, false);
-    });
+    // Prevent events from bubbling to backdrop/host page, but allow internal button interaction
+    // Only stop propagation for events coming from outside the popup's interactive elements
+    popupEl.addEventListener('click', (e) => {
+      e.stopPropagation();
+    }, false);
     popupEl.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') e.stopPropagation();
     }, false);
+    // Prevent other pointer events from escaping popup
+    ['pointerdown', 'pointerup', 'touchstart', 'touchend'].forEach(evt => {
+      popupEl.addEventListener(evt, (e) => {
+        if (!e.target.closest('input[type="file"]')) {
+          e.stopPropagation();
+        }
+      }, false);
+    });
 
     popupEl.innerHTML = `
       <div class="__vf-popup-header">

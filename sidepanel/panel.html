@@ -286,25 +286,21 @@
     margin: 0;
     accent-color: var(--vf-primary);
   }
-  .footer-tools {
+  .footer-group-label {
+    font-size: 10px;
+    color: var(--vf-fg-subtle);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    padding: 0 2px;
+    margin-bottom: -2px;
+  }
+  .footer-actions-bottom {
     display: flex;
-    gap: 6px;
-    align-items: center;
+    justify-content: flex-end;
+    padding-top: 4px;
+    border-top: 1px dashed var(--vf-border);
+    margin-top: 2px;
   }
-  .btn-icon {
-    padding: 6px 8px;
-    border: 1px solid var(--vf-border);
-    border-radius: var(--vf-radius-sm);
-    background: var(--vf-bg);
-    color: var(--vf-fg-muted);
-    cursor: pointer;
-    font-size: 11px;
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    font-family: inherit;
-  }
-  .btn-icon:hover { background: var(--vf-bg-hover); color: var(--vf-fg); }
   .btn {
     padding: 8px 12px;
     border: 1px solid var(--vf-border);
@@ -315,11 +311,11 @@
     font-family: inherit;
     transition: background 0.15s, border-color 0.15s, color 0.15s;
     flex: 1;
-    min-width: 90px;
+    min-width: 0;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 5px;
+    gap: 6px;
     background: var(--vf-bg);
     color: var(--vf-fg);
   }
@@ -333,10 +329,33 @@
     background: var(--vf-primary-hover);
     border-color: var(--vf-primary-hover);
   }
-  .btn-danger {
-    color: var(--vf-danger);
+  .btn-secondary {
+    background: var(--vf-bg-subtle);
+    color: var(--vf-fg-muted);
   }
-  .btn-danger:hover {
+  .btn-secondary:hover {
+    background: var(--vf-bg-hover);
+    color: var(--vf-fg);
+    border-color: var(--vf-border-strong);
+  }
+  .btn-danger-ghost {
+    flex: 0 0 auto;
+    padding: 6px 10px;
+    font-size: 11px;
+    font-weight: 500;
+    font-family: inherit;
+    border: 1px solid transparent;
+    border-radius: var(--vf-radius-sm);
+    background: transparent;
+    color: var(--vf-fg-subtle);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    transition: background 0.15s, color 0.15s, border-color 0.15s;
+  }
+  .btn-danger-ghost:hover {
+    color: var(--vf-danger);
     background: var(--vf-danger-bg);
     border-color: var(--vf-danger);
   }
@@ -409,28 +428,36 @@
         <span>包含参考图 (base64)</span>
       </label>
     </div>
+
+    <span class="footer-group-label">复制到剪贴板</span>
     <div class="footer-row">
       <button class="btn btn-primary" id="btnCopyMd">
         <svg class="icon icon-sm" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
         <span>Markdown</span>
       </button>
-      <button class="btn" id="btnCopyJson">
+      <button class="btn btn-primary" id="btnCopyJson">
         <svg class="icon icon-sm" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
         <span>JSON</span>
       </button>
-      <button class="btn btn-danger" id="btnClear" title="清除所有标注">
-        <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
-        <span>清除</span>
+    </div>
+
+    <span class="footer-group-label">下载文件</span>
+    <div class="footer-row">
+      <button class="btn btn-secondary" id="btnDownloadMd" title="下载为 Markdown 文件">
+        <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        <span>.md</span>
+      </button>
+      <button class="btn btn-secondary" id="btnExportJson" title="导出全部 JSON">
+        <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        <span>JSON</span>
       </button>
     </div>
-    <div class="footer-row footer-tools">
-      <button class="btn-icon" id="btnDownloadMd" title="下载为 Markdown 文件">
-        <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-        <span>下载 .md</span>
+
+    <div class="footer-actions-bottom">
+      <button class="btn-danger-ghost" id="btnClear" title="清除所有标注">
+        <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+        <span>清除全部标注</span>
       </button>
-      <button class="btn-icon" id="btnExportJson" title="导出全部 JSON">导出 JSON</button>
-      <button class="btn-icon" id="btnImportJson" title="从 JSON 文件导入">导入 JSON</button>
-      <input type="file" id="fileImport" accept=".json,application/json" style="display:none">
     </div>
   </div>
 

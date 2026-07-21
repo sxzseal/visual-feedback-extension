@@ -526,6 +526,41 @@
   }
 
   // --- Annotation Popup ---
+  // Locate the nearest modal / dropdown / popover host of `el`. When the target
+  // lives inside a focus-trapped or inert-guarded overlay (Ant / MUI / Radix /
+  // native <dialog> / react-focus-lock ...), mounting our popup on <body> gets
+  // its focus stolen back or the textarea becomes inert. Mounting inside the
+  // same host makes `container.contains(popup)` true and dodges the trap.
+  function findOverlayHost(el) {
+    const overlaySelector = [
+      '[role="dialog"]',
+      '[role="alertdialog"]',
+      '[aria-modal="true"]',
+      'dialog',
+      '[role="menu"]',
+      '[role="listbox"]',
+      '.ant-modal-wrap',
+      '.ant-modal',
+      '.ant-drawer',
+      '.ant-popover',
+      '.ant-select-dropdown',
+      '.ant-dropdown',
+      '.MuiDialog-root',
+      '.MuiPopover-root',
+      '.MuiMenu-root',
+      '[data-radix-popper-content-wrapper]',
+      '[data-radix-portal]',
+      '.rc-dialog',
+      '.modal',
+    ].join(',');
+    let cur = el;
+    while (cur && cur.nodeType === 1 && cur !== document.body && cur !== document.documentElement) {
+      if (cur.matches && cur.matches(overlaySelector)) return cur;
+      cur = cur.parentElement;
+    }
+    return null;
+  }
+
   // opts: { editingIndex?: number }  — when set, popup opens on the existing annotation.
   function showPopup(el, opts) {
     closePopup();
@@ -534,6 +569,9 @@
     const rect = el.getBoundingClientRect();
     const selector = existing?.selector || getSelector(el);
     const images = existing?.images ? existing.images.slice() : [];
+
+    const detectedHost = findOverlayHost(el);
+    const overlayHost = detectedHost && detectedHost.isConnected ? detectedHost : document.body;
 
     backdropEl = document.createElement('div');
     backdropEl.className = '__vf-backdrop __vf-root';
@@ -561,7 +599,7 @@
         closePopup();
       }
     }, true);
-    document.body.appendChild(backdropEl);
+    overlayHost.appendChild(backdropEl);
 
     popupEl = document.createElement('div');
     popupEl.className = '__vf-popup __vf-fade-in __vf-root';
@@ -627,7 +665,7 @@
       </div>
     `;
 
-    document.body.appendChild(popupEl);
+    overlayHost.appendChild(popupEl);
 
     const textarea = popupEl.querySelector('.__vf-textarea');
     const imageArea = popupEl.querySelector('.__vf-image-area');

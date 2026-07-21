@@ -6,8 +6,6 @@ const btnCopyJson = document.getElementById('btnCopyJson');
 const btnClear = document.getElementById('btnClear');
 const btnDownloadMd = document.getElementById('btnDownloadMd');
 const btnExportJson = document.getElementById('btnExportJson');
-const btnImportJson = document.getElementById('btnImportJson');
-const fileImport = document.getElementById('fileImport');
 const chkInlineImages = document.getElementById('chkInlineImages');
 const tabList = document.getElementById('tabList');
 const tabComponent = document.getElementById('tabComponent');
@@ -282,35 +280,6 @@ btnExportJson?.addEventListener('click', async () => {
     }, () => showFeedback('已导出 JSON'));
   };
   reader.readAsDataURL(blob);
-});
-
-btnImportJson?.addEventListener('click', () => fileImport.click());
-fileImport?.addEventListener('change', async (e) => {
-  const file = e.target.files?.[0];
-  if (!file) return;
-  const text = await file.text();
-  fileImport.value = '';
-  try {
-    const parsed = JSON.parse(text);
-    const imported = Array.isArray(parsed) ? parsed : (parsed.annotations || []);
-    if (!Array.isArray(imported)) {
-      showFeedback('导入失败：格式不支持');
-      return;
-    }
-    const merged = currentAnnotations.concat(imported);
-    currentAnnotations = merged;
-    chrome.runtime.sendMessage(
-      { type: 'SAVE_ANNOTATIONS', data: { url: currentUrl, annotations: merged } },
-      async () => {
-        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-        if (tab) chrome.tabs.sendMessage(tab.id, { type: 'SYNC_ANNOTATIONS' }).catch(() => {});
-        render();
-        showFeedback(`已导入 ${imported.length} 条`);
-      }
-    );
-  } catch (err) {
-    showFeedback('导入失败：JSON 解析错误');
-  }
 });
 
 btnClear.addEventListener('click', async () => {

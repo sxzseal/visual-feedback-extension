@@ -42,14 +42,35 @@ function commonSourceFile(annotations) {
   return files.every(f => f === files[0]) ? files[0] : null;
 }
 
+// Handling protocol embedded in the export so any AI coding assistant
+// (Claude Code / Cursor / Copilot) picks up a consistent workflow.
+const AI_PROTOCOL_STEPS = [
+  '有 `Shared source file` 就先整个打开通读,不要按标注一条条搜。',
+  '图必看:`📷 Reference images` 是设计意图,`📸 Before snapshot` 是当前状态,两者对不上的地方就是要改的。',
+  '`⚠️ Console errors` 优先级高于样式反馈 —— 先诊断是不是逻辑错误,再考虑改样式。',
+  'Tailwind class 修改前先 grep 使用范围,确认不是来自共享组件,否则会污染其它页面。',
+  '按 #1 → #N 顺序处理,每条改完在最后给一份 checklist:`- [x] #N: 改了 file:line — 描述`。',
+];
+
+function renderAiProtocolMarkdown() {
+  const lines = ['> **AI 处理协议**(读完再动手):'];
+  AI_PROTOCOL_STEPS.forEach((step, i) => {
+    lines.push(`> ${i + 1}. ${step}`);
+  });
+  return lines.join('\n') + '\n\n';
+}
+
 /**
  * Export as Markdown.
  * @param {string} url
  * @param {Array} annotations
- * @param {{ inlineImages?: boolean }} [opts] inlineImages: embed base64 images as data-URI so the AI sees them.
+ * @param {{ inlineImages?: boolean, aiProtocol?: boolean }} [opts]
+ *   inlineImages: embed base64 images as data-URI so the AI sees them.
+ *   aiProtocol: prepend an "AI 处理协议" block guiding the assistant (default true).
  */
 function exportAsMarkdown(url, annotations, opts) {
   const inlineImages = opts && opts.inlineImages === true;
+  const aiProtocol = !opts || opts.aiProtocol !== false;
 
   if (!annotations || annotations.length === 0) {
     return '# Visual Feedback\n\n_No annotations._';
@@ -79,6 +100,10 @@ function exportAsMarkdown(url, annotations, opts) {
     md += `Route pattern: \`${sharedRoute[0]}\`\n`;
   }
   md += `\n`;
+
+  if (aiProtocol) {
+    md += renderAiProtocolMarkdown();
+  }
 
   annotations.forEach((ann, i) => {
     md += `## #${i + 1}`;
@@ -177,10 +202,11 @@ function exportAsMarkdown(url, annotations, opts) {
 
 /**
  * Export as JSON.
- * @param {{ inlineImages?: boolean }} [opts]
+ * @param {{ inlineImages?: boolean, aiProtocol?: boolean }} [opts]
  */
 function exportAsJSON(url, annotations, opts) {
   const inlineImages = opts && opts.inlineImages === true;
+  const aiProtocol = !opts || opts.aiProtocol !== false;
   let route = url;
   try { route = new URL(url).pathname; } catch {}
 
@@ -199,6 +225,7 @@ function exportAsJSON(url, annotations, opts) {
     url,
     timestamp: new Date().toISOString(),
     annotationCount: annotations.length,
+    ...(aiProtocol ? { _aiProtocol: AI_PROTOCOL_STEPS } : {}),
     ...(Object.keys(context).length > 0 ? { context } : {}),
     annotations: annotations.map(ann => {
       const entry = {};

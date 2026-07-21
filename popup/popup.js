@@ -8,10 +8,13 @@ document.addEventListener('DOMContentLoaded', async () => {
   const btnClear = document.getElementById('btnClear');
   const btnSidePanel = document.getElementById('btnSidePanel');
   const chkInlineImages = document.getElementById('chkInlineImages');
+  const chkAiProtocol = document.getElementById('chkAiProtocol');
   const toast = document.getElementById('toast');
   const toastText = document.getElementById('toastText');
 
   const inlineOn = () => chkInlineImages && chkInlineImages.checked;
+  const aiProtocolOn = () => !chkAiProtocol || chkAiProtocol.checked;
+  const exportOpts = () => ({ inlineImages: inlineOn(), aiProtocol: aiProtocolOn() });
 
   const ICON_EDIT = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>';
   const ICON_STOP = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>';
@@ -156,13 +159,13 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Copy Markdown
   btnCopyMd.addEventListener('click', () => {
-    const md = exportAsMarkdown(currentTabUrl, annotations, { inlineImages: inlineOn() });
+    const md = exportAsMarkdown(currentTabUrl, annotations, exportOpts());
     navigator.clipboard.writeText(md).then(() => showToast());
   });
 
   // Copy JSON
   btnCopyJson.addEventListener('click', () => {
-    const json = exportAsJSON(currentTabUrl, annotations, { inlineImages: inlineOn() });
+    const json = exportAsJSON(currentTabUrl, annotations, exportOpts());
     navigator.clipboard.writeText(json).then(() => showToast());
   });
 

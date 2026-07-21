@@ -7,6 +7,7 @@ const btnClear = document.getElementById('btnClear');
 const btnDownloadMd = document.getElementById('btnDownloadMd');
 const btnExportJson = document.getElementById('btnExportJson');
 const chkInlineImages = document.getElementById('chkInlineImages');
+const chkAiProtocol = document.getElementById('chkAiProtocol');
 const tabList = document.getElementById('tabList');
 const tabComponent = document.getElementById('tabComponent');
 const feedback = document.getElementById('feedback');
@@ -234,13 +235,21 @@ function inlineOn() {
   return chkInlineImages && chkInlineImages.checked;
 }
 
+function aiProtocolOn() {
+  return !chkAiProtocol || chkAiProtocol.checked;
+}
+
+function exportOpts(overrides) {
+  return { inlineImages: inlineOn(), aiProtocol: aiProtocolOn(), ...(overrides || {}) };
+}
+
 btnCopyMd.addEventListener('click', () => {
-  const md = exportAsMarkdown(currentUrl, currentAnnotations, { inlineImages: inlineOn() });
+  const md = exportAsMarkdown(currentUrl, currentAnnotations, exportOpts());
   navigator.clipboard.writeText(md).then(() => showFeedback('已复制 Markdown'));
 });
 
 btnCopyJson.addEventListener('click', () => {
-  const json = exportAsJSON(currentUrl, currentAnnotations, { inlineImages: inlineOn() });
+  const json = exportAsJSON(currentUrl, currentAnnotations, exportOpts());
   navigator.clipboard.writeText(json).then(() => showFeedback('已复制 JSON'));
 });
 
@@ -251,7 +260,7 @@ function safeFilename(str) {
 }
 
 btnDownloadMd?.addEventListener('click', async () => {
-  const md = exportAsMarkdown(currentUrl, currentAnnotations, { inlineImages: inlineOn() });
+  const md = exportAsMarkdown(currentUrl, currentAnnotations, exportOpts());
   const blob = new Blob([md], { type: 'text/markdown' });
   const reader = new FileReader();
   reader.onload = () => {
@@ -267,7 +276,7 @@ btnDownloadMd?.addEventListener('click', async () => {
 });
 
 btnExportJson?.addEventListener('click', async () => {
-  const json = exportAsJSON(currentUrl, currentAnnotations, { inlineImages: true });
+  const json = exportAsJSON(currentUrl, currentAnnotations, exportOpts({ inlineImages: true }));
   const blob = new Blob([json], { type: 'application/json' });
   const reader = new FileReader();
   reader.onload = () => {

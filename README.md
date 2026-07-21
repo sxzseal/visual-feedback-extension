@@ -6,7 +6,7 @@
 
 > 纯标注工具，零 AI 集成，零上传，零构建。你标注，你复制，你粘贴。
 
-[功能预览](#功能预览) · [快速开始](#快速开始) · [使用方式](#使用方式) · [项目结构](#项目结构) · [隐私](#隐私) · [设计哲学](#设计哲学)
+[功能预览](#功能预览) · [快速开始](#快速开始) · [使用方式](#使用方式) · [项目结构](#项目结构) · [架构](#架构) · [配合-ai-编码助手](#配合-ai-编码助手) · [隐私](#隐私) · [设计哲学](#设计哲学)
 
 ![License](https://img.shields.io/badge/License-MIT-blue.svg)
 ![Chrome](https://img.shields.io/badge/Chrome-MV3-brightgreen.svg)
@@ -120,12 +120,50 @@ Page: http://localhost:3000/
 
 ---
 
-## 隐私
+## 架构
 
-- **不联网。** 扩展不发起任何外部请求。
-- **不上传。** 注解、截图、参考图全部留在本机。
-- **本地存储。** 数据存于 `chrome.storage.local`，卸载即清空。
-- **图片内联。** 参考图以 base64 编码保存，不写磁盘、不进云盘。
+三个执行上下文 + 一个中转层。整个数据流单向、无环、可离线:
+
+```
+┌─────────────── 页面上下文 (Web Page) ──────────────┐
+│                                                    │
+│  page-bridge.js  ── 抓 React Fiber / 组件栈 / 源码定位
+│         │                                          │
+│         │  postMessage (window)                    │
+│         ▼                                          │
+│  content/overlay.js  ── 悬停高亮 · 点击注解 · 图片粘贴
+│         │                                          │
+└─────────┼──────────────────────────────────────────┘
+          │  chrome.runtime.sendMessage
+          ▼
+┌─────────────── Service Worker (背景) ──────────────┐
+│                                                    │
+│  background/service-worker.js                      │
+│    · 消息路由 (content ↔ sidepanel/popup)          │
+│    · chrome.storage.local 读写                     │
+│    · 右键菜单 · 快捷键 · tab 生命周期              │
+│                                                    │
+└─────────┬──────────────────────────────────────────┘
+          │  chrome.runtime.sendMessage
+          ▼
+┌─────────────── UI 上下文 (Extension Pages) ────────┐
+│                                                    │
+│  popup/panel.*         sidepanel/panel.*           │
+│    快速开关              注解列表 · 预览 · 导出    │
+│         │                     │                    │
+│         └───── utils/export.js (纯函数,双方共享) ──┘
+│                        │                           │
+│                        ▼                           │
+│         Markdown / JSON  →  剪贴板 / 下载文件      │
+└────────────────────────────────────────────────────┘
+```
+
+关键设计:
+
+- **UI 无状态,数据在 background。** `popup`/`sidepanel` 每次打开都从 service worker 拉一次,不做本地缓存,避免多面板同步问题。
+- **`page-bridge.js` 进页面上下文,`overlay.js` 留在 content 上下文。** 前者能访问页面变量(读 React Fiber),后者能访问 `chrome.*` API,通过 `window.postMessage` 单向传递。
+- **`utils/export.js` 是纯函数。** 通过 `<script>` 标签同时被 popup 和 sidepanel 载入,不做 module import,零构建。
+- **存储按 tab URL 分组。** `chrome.storage.local` 的 key 是页面 URL,切 tab 自动切数据集。
 
 ---
 
@@ -141,6 +179,37 @@ Visual Feedback 不集成 AI，只做一件事：把「想改哪、改成什么�
 4. 一句 prompt：「按这些标注改代码」
 
 标注在浏览器里做，AI 在编辑器里用，各司其职。
+
+### AI 处理协议(默认开)
+
+底部工具栏有两个开关:
+
+| 开关 | 作用 |
+|------|------|
+| **包含参考图** | 参考图以 base64 内联进 Markdown / JSON。关掉则只留元数据(尺寸、格式),节省 token。 |
+| **AI 处理协议** | 在导出内容顶部注入一段 5 条的处理指引。想要纯净输出时关掉。 |
+
+「AI 处理协议」注入的内容示例:
+
+```markdown
+> **AI 处理协议**(读完再动手):
+> 1. 有 `Shared source file` 就先整个打开通读,不要按标注一条条搜。
+> 2. 图必看:`📷 Reference images` 是设计意图,`📸 Before snapshot` 是当前状态,两者对不上的地方就是要改的。
+> 3. `⚠️ Console errors` 优先级高于样式反馈 —— 先诊断是不是逻辑错误,再考虑改样式。
+> 4. Tailwind class 修改前先 grep 使用范围,确认不是来自共享组件,否则会污染其它页面。
+> 5. 按 #1 → #N 顺序处理,每条改完在最后给一份 checklist:`- [x] #N: 改了 file:line — 描述`。
+```
+
+这段协议解决了 AI 拿到标注后常见的 5 类掉链子:不看图、忽略 console 错误、无脑改 Tailwind、跳过共享文件、不给汇总 checklist。JSON 导出对应字段是顶层 `_aiProtocol` 数组。
+
+---
+
+## 隐私
+
+- **不联网。** 扩展不发起任何外部请求。
+- **不上传。** 注解、截图、参考图全部留在本机。
+- **本地存储。** 数据存于 `chrome.storage.local`，卸载即清空。
+- **图片内联。** 参考图以 base64 编码保存，不写磁盘、不进云盘。
 
 ---
 

@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "Visual Feedback",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "标记页面元素，附加设计参考图，一键复制给 AI 编码助手。",
-  "permissions": ["activeTab", "storage", "sidePanel", "scripting"],
+  "permissions": ["activeTab", "tabs", "storage", "sidePanel", "scripting", "contextMenus", "downloads"],
   "action": {
     "default_popup": "popup/popup.html",
     "default_icon": {
@@ -19,10 +19,32 @@
     "matches": ["<all_urls>"],
     "js": ["content/overlay.js"],
     "css": ["content/overlay.css"],
-    "run_at": "document_idle"
+    "run_at": "document_idle",
+    "all_frames": true,
+    "match_about_blank": true
   }],
   "background": {
     "service_worker": "background/service-worker.js"
+  },
+  "web_accessible_resources": [{
+    "resources": ["content/page-bridge.js"],
+    "matches": ["<all_urls>"]
+  }],
+  "commands": {
+    "toggle-annotate": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+D",
+        "mac": "Command+Shift+D"
+      },
+      "description": "切换标注模式"
+    },
+    "annotate-hovered": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+A",
+        "mac": "Command+Shift+A"
+      },
+      "description": "标注当前悬停元素"
+    }
   },
   "icons": {
     "16": "icons/icon16.png",

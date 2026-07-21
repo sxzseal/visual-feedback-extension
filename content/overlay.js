@@ -7,44 +7,84 @@
   if (window.__vfInjected) return;
   window.__vfInjected = true;
 
+  // Only the top frame renders global chrome (toolbar). Child frames still
+  // support hover/click annotation using their own document context.
+  const IS_TOP_FRAME = window === window.top;
+
+  // --- Debug flag ---
+  // Enable diagnostic logging by running:  localStorage.setItem('__vfDebug', '1')
+  let VF_DEBUG = false;
+  try { VF_DEBUG = localStorage.getItem('__vfDebug') === '1'; } catch {}
+  function vfLog(...args) { if (VF_DEBUG) console.log('[VisualFeedback]', ...args); }
+
   // --- State ---
   let active = false;
   let annotations = [];
   let hoveredEl = null;
   let pinEls = [];
+  let currentPageUrl = location.href;
+  let pinRefreshFrame = null;
+  let domObserver = null;
 
   // --- Console Error Capture ---
-  // Capture recent console errors to include with annotations
   const capturedErrors = [];
-  const MAX_ERRORS = 20;
-  const originalConsoleError = console.error;
-  console.error = function(...args) {
-    capturedErrors.push({
-      type: 'console.error',
-      message: args.map(a => typeof a === 'object' ? JSON.stringify(a, null, 0).slice(0, 500) : String(a)).join(' '),
-      timestamp: new Date().toISOString(),
+  const MAX_ERRORS = 40;
+  const ERROR_WINDOW_MS = 30_000;
+
+  function pushCapturedError(entry) {
+    if (!entry || !entry.message) return;
+
+    const normalized = {
+      type: entry.type || 'unknown',
+      message: String(entry.message).slice(0, 500),
+      source: entry.source,
+      timestamp: entry.timestamp || new Date().toISOString(),
+    };
+
+    const duplicate = capturedErrors.slice(-3).some((item) => {
+      return item.type === normalized.type &&
+        item.message === normalized.message &&
+        item.source === normalized.source;
     });
+
+    if (duplicate) return;
+
+    capturedErrors.push(normalized);
     if (capturedErrors.length > MAX_ERRORS) capturedErrors.shift();
-    originalConsoleError.apply(console, args);
-  };
-  // Also capture uncaught errors
+  }
+
+  function recentErrors() {
+    const cutoff = Date.now() - ERROR_WINDOW_MS;
+    return capturedErrors.filter((err) => {
+      const t = Date.parse(err.timestamp);
+      return Number.isFinite(t) && t >= cutoff;
+    });
+  }
+
+  window.addEventListener('message', (event) => {
+    if (event.source !== window) return;
+    const data = event.data;
+    if (!data || data.source !== 'visual-feedback-page') return;
+    if (data.type === 'CAPTURED_ERROR') {
+      pushCapturedError(data.payload);
+    } else if (data.type === 'ROUTE_CHANGED') {
+      queueMicrotask(handleLocationChange);
+    }
+  });
+
   window.addEventListener('error', (e) => {
-    capturedErrors.push({
+    pushCapturedError({
       type: 'uncaught',
       message: e.message || String(e),
       source: e.filename ? `${e.filename}:${e.lineno}:${e.colno}` : undefined,
-      timestamp: new Date().toISOString(),
     });
-    if (capturedErrors.length > MAX_ERRORS) capturedErrors.shift();
   });
-  // Capture unhandled promise rejections
+
   window.addEventListener('unhandledrejection', (e) => {
-    capturedErrors.push({
+    pushCapturedError({
       type: 'unhandledrejection',
       message: e.reason?.message || e.reason?.stack || String(e.reason),
-      timestamp: new Date().toISOString(),
     });
-    if (capturedErrors.length > MAX_ERRORS) capturedErrors.shift();
   });
 
   // --- DOM Containers ---
@@ -53,18 +93,46 @@
   let tooltipEl = null;
   let toolbarEl = null;
   let popupEl = null;
-  let backdropEl = null; // Full-screen backdrop behind popup to block host page events
+  let backdropEl = null;
 
   // --- Utility ---
+  function escapeHtml(str) {
+    if (str == null) return '';
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function cssEscape(str) {
+    if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') return CSS.escape(str);
+    return String(str).replace(/([^\w-])/g, '\\$1');
+  }
+
+  function generateId() {
+    return 'vf_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+  }
+
+  // Return the deepest element under the pointer, piercing open Shadow DOM.
+  function deepTarget(event) {
+    const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
+    for (const node of path) {
+      if (node && node.nodeType === Node.ELEMENT_NODE) return node;
+    }
+    return event.target;
+  }
+
   function getSelector(el) {
-    if (el.id) return `#${el.id}`;
+    if (el.id) return `#${cssEscape(el.id)}`;
     const parts = [];
     let current = el;
     while (current && current !== document.body && current !== document.documentElement) {
       let part = current.tagName.toLowerCase();
-      if (current.id) { parts.unshift(`#${current.id}`); break; }
+      if (current.id) { parts.unshift(`#${cssEscape(current.id)}`); break; }
       if (current.className && typeof current.className === 'string') {
-        const cls = current.className.trim().split(/\s+/).filter(c => !c.startsWith('__vf')).slice(0, 2).join('.');
+        const cls = current.className.trim().split(/\s+/).filter(c => !c.startsWith('__vf')).slice(0, 2).map(cssEscape).join('.');
         if (cls) part += '.' + cls;
       }
       const parent = current.parentElement;
@@ -78,65 +146,25 @@
     return parts.join(' > ') || el.tagName.toLowerCase();
   }
 
-  function getComputedInfo(el) {
-    const cs = getComputedStyle(el);
-    const rect = el.getBoundingClientRect();
-    return {
-      computedStyles: {
-        color: cs.color,
-        backgroundColor: cs.backgroundColor,
-        fontSize: cs.fontSize,
-        fontWeight: cs.fontWeight,
-        fontFamily: cs.fontFamily,
-        lineHeight: cs.lineHeight,
-        padding: cs.padding,
-        margin: cs.margin,
-        border: cs.border,
-        borderRadius: cs.borderRadius,
-        display: cs.display,
-        position: cs.position,
-        width: cs.width,
-        height: cs.height,
-      },
-      boundingRect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
-    };
-  }
+  // --- React/Vue/Angular Source Mapping ---
 
-  // --- React/Vue Source Mapping ---
-
-  // Normalize source file paths to project-relative paths.
-  // Handles:
-  //   - Absolute: /Users/xxx/project/src/components/Button.tsx  (Vite dev)
-  //   - webpack:///./src/components/Button.tsx                  (Webpack dev)
-  //   - webpack://projectname/./src/components/Button.tsx
-  //   - http://localhost:3000/src/...?t=123  (Vite HMR URL, React 19 _debugStack)
-  // We want: src/components/Button.tsx
   function normalizeFilePath(raw) {
     if (!raw) return raw;
-    // Strip Vite HMR dev server URL: http(s)://host:port/path?t=...
     if (/^https?:\/\//.test(raw)) {
       let p = raw.replace(/^https?:\/\/[^/]+\//, '').replace(/\?[^?]*$/, '');
       p = p.replace(/^\.\//, '');
       return p;
     }
-    // Strip webpack:// prefix (with optional project name segment)
     let p = raw.replace(/^webpack:\/\/[^/]*\//, '');
-    // Strip leading ./
     p = p.replace(/^\.\//, '');
-    // For absolute paths, extract the relative portion starting from a
-    // known source directory marker
     if (p.startsWith('/')) {
       const m = p.match(/\/((?:src|app|pages|components|lib|utils|features|modules|views|hooks|stores|services|api|types|config)\/.+)$/);
       if (m) return m[1];
     }
-    // Strip query strings added by some HMR setups (e.g. ?t=1234)
     p = p.replace(/\?[^?]*$/, '');
     return p;
   }
 
-  // Parse React 19's _debugStack (an Error object) to extract { fileName, lineNumber }.
-  // Stack format: "Error: react-stack-top-frame\n    at ComponentName (url:line:col)\n    at ..."
-  // We skip node_modules and framework internals to find the first user-code frame.
   function parseDebugStack(stack) {
     if (!stack) return null;
     const stackStr = (stack instanceof Error ? stack.stack : String(stack)) || '';
@@ -144,17 +172,14 @@
       if (!line.includes(' at ')) continue;
       if (line.includes('node_modules') || line.includes('jsxDEV') ||
           line.includes('react_stack') || line.includes('react-dom')) continue;
-      // at Name (url:line:col)
       const m1 = line.match(/at\s+\S+\s+\((.+):(\d+):\d+\)/);
       if (m1) return { fileName: normalizeFilePath(m1[1]), lineNumber: parseInt(m1[2]) };
-      // at url:line:col  (anonymous)
       const m2 = line.match(/at\s+(.+):(\d+):\d+$/);
       if (m2) return { fileName: normalizeFilePath(m2[1]), lineNumber: parseInt(m2[2]) };
     }
     return null;
   }
 
-  // Extract component name from a React fiber node
   function extractFiberName(fiberNode) {
     const type = fiberNode.type;
     if (!type) return null;
@@ -170,7 +195,6 @@
     return name;
   }
 
-  // Noise components that add no navigation value in the chain
   const FRAMEWORK_NOISE = new Set([
     'BrowserRouter', 'HashRouter', 'MemoryRouter', 'Router', 'Routes', 'Route',
     'Switch', 'Redirect', 'Link', 'NavLink',
@@ -198,15 +222,11 @@
     let fiber = getReactFiber(el);
     if (!fiber) return chain;
 
-    // First, check _debugOwner on the immediate fiber — it directly points to the
-    // component that wrote the JSX for this element, making it the most accurate
-    // source location for the clicked element.
     const directOwner = fiber._debugOwner;
     if (directOwner) {
       const name = extractFiberName(directOwner);
       if (name && !FRAMEWORK_NOISE.has(name)) {
         const info = { component: name };
-        // _debugSource: React ≤18   _debugStack: React 19+
         const src = directOwner._debugSource
           ? { fileName: normalizeFilePath(directOwner._debugSource.fileName), lineNumber: directOwner._debugSource.lineNumber }
           : parseDebugStack(directOwner._debugStack);
@@ -216,9 +236,6 @@
       }
     }
 
-    // Walk up the fiber tree to build the full ancestor component chain.
-    // Tags: 0=FunctionComponent, 1=ClassComponent, 2=IndeterminateComponent,
-    //       11=ForwardRef, 14=MemoComponent, 15=SimpleMemoComponent
     let current = fiber;
     while (current) {
       if (current.tag === 0 || current.tag === 1 || current.tag === 2 ||
@@ -254,21 +271,16 @@
     return null;
   }
 
-  // Angular 14+ attaches __ngContext__ (LView) to every element it renders.
-  // window.ng provides getComponent / getOwningComponent in dev builds.
   function getAngularComponent(el) {
-    // Angular 14+ dev mode
     if (el.__ngContext__ !== undefined && window.ng) {
       try {
         const comp = window.ng.getOwningComponent(el) || window.ng.getComponent(el);
         if (comp) {
           const name = comp.constructor?.name;
-          // Angular attaches component class name; skip generic framework names
           if (name && name !== 'Object') return { component: name };
         }
       } catch {}
     }
-    // Angular 2-13 sometimes has __ngDebugContext__
     if (el.__ngDebugContext__) {
       const name = el.__ngDebugContext__?.component?.constructor?.name;
       if (name) return { component: name };
@@ -276,8 +288,6 @@
     return null;
   }
 
-  // Build a readable DOM path for the clicked element (fallback for unknown frameworks).
-  // Returns up to 4 levels of meaningful ancestors, e.g. "main > section > div.card > span"
   function getDomPath(el) {
     const parts = [];
     let cur = el;
@@ -294,18 +304,59 @@
     return parts.join(' > ');
   }
 
+  // Heuristic Tailwind detection: keep tokens that look like utility classes.
+  // Matches leading modifiers (hover:, md:, dark:, etc.) followed by a known
+  // utility prefix. Preserves ordering, dedupes.
+  const TAILWIND_PREFIXES = /^(?:!?[-a-z]+:)*(?:[-a-z]+-)*[a-z]+(?:-\d+|-\[.+\]|-full|-none|-auto|-px)?$/;
+  const TAILWIND_KEYWORDS = new Set([
+    'flex', 'grid', 'block', 'inline', 'hidden', 'container', 'relative', 'absolute',
+    'fixed', 'sticky', 'static', 'italic', 'underline', 'rounded', 'shadow', 'border',
+    'group', 'peer', 'antialiased', 'truncate',
+  ]);
+  const TAILWIND_UTILITY_PREFIXES = [
+    'text-', 'bg-', 'border-', 'rounded-', 'shadow-', 'ring-', 'outline-',
+    'p-', 'px-', 'py-', 'pt-', 'pb-', 'pl-', 'pr-', 'm-', 'mx-', 'my-',
+    'mt-', 'mb-', 'ml-', 'mr-', 'w-', 'h-', 'min-w-', 'min-h-', 'max-w-', 'max-h-',
+    'gap-', 'space-', 'grid-', 'col-', 'row-', 'flex-', 'items-', 'justify-',
+    'content-', 'self-', 'place-', 'font-', 'leading-', 'tracking-',
+    'opacity-', 'z-', 'top-', 'bottom-', 'left-', 'right-', 'inset-',
+    'transition-', 'duration-', 'ease-', 'delay-', 'animate-',
+    'transform', 'scale-', 'rotate-', 'translate-', 'skew-',
+    'overflow-', 'cursor-', 'select-', 'pointer-events-', 'sr-',
+    'divide-', 'from-', 'to-', 'via-',
+  ];
+
+  function extractTailwindClasses(el) {
+    const raw = el.getAttribute && el.getAttribute('class');
+    if (!raw || typeof raw !== 'string') return [];
+    const seen = new Set();
+    const result = [];
+    for (const cls of raw.trim().split(/\s+/)) {
+      if (!cls || cls.startsWith('__vf') || seen.has(cls)) continue;
+      // Strip modifier prefix for prefix check
+      const bare = cls.replace(/^(?:!?[-a-z]+:)+/, '');
+      const looksLikeTailwind =
+        TAILWIND_KEYWORDS.has(bare) ||
+        TAILWIND_UTILITY_PREFIXES.some(p => bare.startsWith(p)) ||
+        /^\[.+\]$/.test(bare) ||
+        (/^[a-z]+-\d+$/.test(bare) && TAILWIND_PREFIXES.test(bare));
+      if (looksLikeTailwind) {
+        seen.add(cls);
+        result.push(cls);
+      }
+    }
+    return result;
+  }
+
   function getSourceMapping(el) {
     const result = {};
 
-    // --- React ---
     const reactChain = getComponentChain(el);
     if (reactChain.length > 0) {
       result.framework = 'react';
       result.componentChain = reactChain;
       result.component = reactChain[0].component;
 
-      // HostComponent fiber's _debugSource/_debugStack pinpoints the exact JSX line
-      // of this DOM element — more precise than the component's own source.
       const hostFiber = getReactFiber(el);
       const hostSrc = hostFiber && (
         hostFiber._debugSource
@@ -321,7 +372,6 @@
       }
     }
 
-    // --- Vue ---
     if (!result.framework) {
       let cur = el;
       while (cur && cur !== document.body) {
@@ -336,7 +386,6 @@
       }
     }
 
-    // --- Angular ---
     if (!result.framework) {
       let cur = el;
       while (cur && cur !== document.body) {
@@ -350,7 +399,6 @@
       }
     }
 
-    // --- Collect data-* / aria-* / role attributes ---
     const dataAttrs = {};
     for (const attr of el.attributes) {
       if (attr.name.startsWith('data-') || attr.name.startsWith('aria-') || attr.name === 'role') {
@@ -359,25 +407,21 @@
     }
     if (Object.keys(dataAttrs).length > 0) result.attributes = dataAttrs;
 
-    // --- innerText ---
     const text = el.innerText?.trim();
     if (text && text.length <= 200) result.innerText = text;
     else if (text) result.innerText = text.slice(0, 200) + '...';
 
-    // --- DOM path fallback (always include for context) ---
     result.domPath = getDomPath(el);
 
-    // Diagnostic: log to console when no framework detected so devs can check what
-    // properties are on the element and verify the framework is running in dev mode.
-    if (!result.framework) {
+    const tailwind = extractTailwindClasses(el);
+    if (tailwind.length > 0) result.tailwindClasses = tailwind;
+
+    if (!result.framework && VF_DEBUG) {
       const reactKeys = Object.keys(el).filter(k => k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$'));
       const vueKeys = Object.keys(el).filter(k => k.startsWith('__vue'));
       const ngKeys = Object.keys(el).filter(k => k.startsWith('__ng'));
-      console.log('[VisualFeedback] No framework detected on <' + el.tagName.toLowerCase() + '>. ' +
-        'React fiber keys: ' + (reactKeys.length ? reactKeys.join(', ') : 'none') + ', ' +
-        'Vue keys: ' + (vueKeys.length ? vueKeys.join(', ') : 'none') + ', ' +
-        'Angular keys: ' + (ngKeys.length ? ngKeys.join(', ') : 'none') + '. ' +
-        'If your app uses React/Vue/Angular dev mode, reload the extension after starting the dev server.');
+      vfLog('No framework detected on <' + el.tagName.toLowerCase() + '>. ' +
+        'react=' + reactKeys.length + ' vue=' + vueKeys.length + ' ng=' + ngKeys.length);
     }
 
     return Object.keys(result).length > 0 ? result : null;
@@ -389,16 +433,66 @@
   }
 
   function readFileAsBase64(file) {
-    return new Promise(resolve => {
+    return new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = e => resolve(e.target.result);
+      reader.onerror = () => reject(reader.error || new Error('FileReader failed'));
+      reader.onabort = () => reject(new Error('FileReader aborted'));
       reader.readAsDataURL(file);
     });
   }
 
+  // Ask background to capture the visible tab, then crop to the element rect.
+  // Returns a data URL (jpeg) or null on failure. Uses devicePixelRatio because
+  // captureVisibleTab returns physical pixels but getBoundingClientRect is CSS.
+  async function captureElementSnapshot(el) {
+    try {
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 1 || rect.height < 1) return null;
+      const dpr = window.devicePixelRatio || 1;
+
+      const shot = await new Promise((resolve) => {
+        chrome.runtime.sendMessage({ type: 'CAPTURE_TAB' }, (res) => {
+          resolve(res && res.dataUrl ? res.dataUrl : null);
+        });
+      });
+      if (!shot) return null;
+
+      const img = await new Promise((resolve, reject) => {
+        const image = new Image();
+        image.onload = () => resolve(image);
+        image.onerror = reject;
+        image.src = shot;
+      });
+
+      // Clamp to viewport (element can extend beyond)
+      const sx = Math.max(0, rect.left) * dpr;
+      const sy = Math.max(0, rect.top) * dpr;
+      const sw = Math.min(window.innerWidth - Math.max(0, rect.left), rect.width) * dpr;
+      const sh = Math.min(window.innerHeight - Math.max(0, rect.top), rect.height) * dpr;
+      if (sw < 1 || sh < 1) return null;
+
+      // Downscale large captures so we don't bloat storage.
+      const MAX_DIM = 800;
+      const scale = Math.min(1, MAX_DIM / Math.max(sw, sh));
+      const dw = Math.round(sw * scale);
+      const dh = Math.round(sh * scale);
+
+      const canvas = document.createElement('canvas');
+      canvas.width = dw;
+      canvas.height = dh;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, sx, sy, sw, sh, 0, 0, dw, dh);
+      return canvas.toDataURL('image/jpeg', 0.85);
+    } catch (err) {
+      vfLog('snapshot failed', err);
+      return null;
+    }
+  }
+
   // --- Highlight ---
   function showHighlight(el) {
-    if (!el || !active || isOverlayElement(el)) {
+    if (!el || !active || !highlightBox || !tooltipEl || !document.documentElement.contains(el) || isOverlayElement(el)) {
       hideHighlight();
       return;
     }
@@ -415,13 +509,12 @@
     highlightBox.style.width = (rect.width + ml + mr) + 'px';
     highlightBox.style.height = (rect.height + mt + mb) + 'px';
 
-    // Tooltip
     const tag = el.tagName.toLowerCase();
     const id = el.id ? `#${el.id}` : '';
     const cls = el.className && typeof el.className === 'string' ? '.' + el.className.trim().split(/\s+/).filter(c => !c.startsWith('__vf')).slice(0, 2).join('.') : '';
     const size = `${Math.round(rect.width)}×${Math.round(rect.height)}`;
 
-    tooltipEl.innerHTML = `<span class="__vf-tooltip-tag">${tag}</span><span class="__vf-tooltip-id">${id}</span><span class="__vf-tooltip-class">${cls}</span><span class="__vf-tooltip-size">${size}</span>`;
+    tooltipEl.innerHTML = `<span class="__vf-tooltip-tag">${escapeHtml(tag)}</span><span class="__vf-tooltip-id">${escapeHtml(id)}</span><span class="__vf-tooltip-class">${escapeHtml(cls)}</span><span class="__vf-tooltip-size">${escapeHtml(size)}</span>`;
     tooltipEl.style.display = 'block';
     tooltipEl.style.top = Math.max(0, rect.top - 32) + 'px';
     tooltipEl.style.left = rect.left + 'px';
@@ -433,15 +526,15 @@
   }
 
   // --- Annotation Popup ---
-  function showPopup(el) {
+  // opts: { editingIndex?: number }  — when set, popup opens on the existing annotation.
+  function showPopup(el, opts) {
     closePopup();
+    const editingIndex = opts && Number.isInteger(opts.editingIndex) ? opts.editingIndex : null;
+    const existing = editingIndex != null ? annotations[editingIndex] : null;
     const rect = el.getBoundingClientRect();
-    const selector = getSelector(el);
-    const images = [];
+    const selector = existing?.selector || getSelector(el);
+    const images = existing?.images ? existing.images.slice() : [];
 
-    // Create a full-screen transparent backdrop that sits between the host page
-    // and our popup. This prevents host page interaction while popup is open.
-    // Clicking the backdrop closes our popup.
     backdropEl = document.createElement('div');
     backdropEl.className = '__vf-backdrop __vf-root';
     backdropEl.style.cssText = `
@@ -449,9 +542,7 @@
       z-index: 2147483650; background: transparent; cursor: default;
       pointer-events: auto;
     `;
-    // Only block events directly on backdrop, not on popup
     const blockBackdropEvent = (e) => {
-      // Only block if target is backdrop itself (not popup or its children)
       if (e.target === backdropEl) {
         e.stopPropagation();
         e.stopImmediatePropagation();
@@ -462,7 +553,6 @@
      'touchstart', 'touchend'].forEach(evt => {
       backdropEl.addEventListener(evt, blockBackdropEvent, true);
     });
-    // Click on backdrop = close popup (check target to avoid closing on popup)
     backdropEl.addEventListener('click', (e) => {
       if (e.target === backdropEl) {
         e.stopPropagation();
@@ -475,27 +565,17 @@
 
     popupEl = document.createElement('div');
     popupEl.className = '__vf-popup __vf-fade-in __vf-root';
-    // Smart positioning: keep popup fully visible within viewport.
-    // popup dimensions: ~360px wide, ~420px max height
     const popupW = 360;
     const popupH = 420;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    const gap = 10; // gap between element and popup
+    const gap = 10;
 
-    // Prefer below the element; if not enough space, try above; last resort: clamp
     let top = rect.bottom + gap;
     if (top + popupH > vh) {
-      // Try above
-      if (rect.top - gap - popupH > 0) {
-        top = rect.top - gap - popupH;
-      } else {
-        // Clamp to viewport
-        top = Math.max(10, vh - popupH - 10);
-      }
+      if (rect.top - gap - popupH > 0) top = rect.top - gap - popupH;
+      else top = Math.max(10, vh - popupH - 10);
     }
-
-    // Prefer aligned to element left; clamp to viewport
     let left = rect.left;
     if (left + popupW > vw) left = vw - popupW - 10;
     if (left < 10) left = 10;
@@ -504,15 +584,10 @@
     popupEl.style.left = left + 'px';
     popupEl.style.zIndex = '2147483660';
 
-    // Prevent events from bubbling to backdrop/host page, but allow internal button interaction
-    // Only stop propagation for events coming from outside the popup's interactive elements
-    popupEl.addEventListener('click', (e) => {
-      e.stopPropagation();
-    }, false);
+    popupEl.addEventListener('click', (e) => { e.stopPropagation(); }, false);
     popupEl.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') e.stopPropagation();
     }, false);
-    // Prevent other pointer events from escaping popup
     ['pointerdown', 'pointerup', 'touchstart', 'touchend'].forEach(evt => {
       popupEl.addEventListener(evt, (e) => {
         if (!e.target.closest('input[type="file"]')) {
@@ -521,28 +596,37 @@
       }, false);
     });
 
+    const title = existing ? '编辑标注' : '添加标注';
     popupEl.innerHTML = `
       <div class="__vf-popup-header">
-        <span class="__vf-popup-title">📌 添加注解</span>
-        <button class="__vf-popup-close">×</button>
+        <span class="__vf-popup-title">
+          <svg viewBox="0 0 24 24"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+          ${escapeHtml(title)}
+        </span>
+        <button class="__vf-popup-close" aria-label="关闭">
+          <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
       </div>
-      <div class="__vf-popup-element-info">${selector}</div>
+      <div class="__vf-popup-element-info">${escapeHtml(selector)}</div>
       <textarea class="__vf-textarea" placeholder="描述你想要的修改... (如 &quot;字体加大&quot;、&quot;改成蓝色渐变&quot;)"></textarea>
       <div class="__vf-image-area">
-        <div class="__vf-image-area-label">📷 拖拽图片 / Ctrl+V 粘贴 / 点击上传</div>
+        <div class="__vf-image-area-label">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+          <span>拖拽图片 / Ctrl+V 粘贴 / 点击上传</span>
+        </div>
         <button class="__vf-image-btn">选择图片</button>
         <input type="file" accept="image/*" multiple style="display:none" />
       </div>
       <div class="__vf-image-thumbnails"></div>
       <div class="__vf-popup-actions">
         <button class="__vf-btn __vf-btn-secondary __vf-cancel-btn">取消</button>
-        <button class="__vf-btn __vf-btn-primary __vf-save-btn">💾 保存注解</button>
+        <button class="__vf-btn __vf-btn-primary __vf-save-btn">
+          <svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>
+          ${existing ? '更新' : '保存'}
+        </button>
       </div>
     `;
 
-    // Always mount to document.body — position:fixed is relative to viewport
-    // and works reliably here. Avoids issues with modal containers that have
-    // transform/will-change which break fixed positioning.
     document.body.appendChild(popupEl);
 
     const textarea = popupEl.querySelector('.__vf-textarea');
@@ -554,18 +638,46 @@
     const cancelBtn = popupEl.querySelector('.__vf-cancel-btn');
     const saveBtn = popupEl.querySelector('.__vf-save-btn');
 
+    if (existing?.text) textarea.value = existing.text;
+
     function addImageThumb(base64) {
-      images.push(base64);
+      // DOM assignment — no innerHTML with base64, avoids attribute-context XSS
+      // if someone crafts a data URL with an unescaped quote.
       const thumb = document.createElement('div');
       thumb.className = '__vf-image-thumb';
-      thumb.innerHTML = `<img src="${base64}" /><button class="__vf-image-thumb-remove">×</button>`;
-      thumb.querySelector('button').addEventListener('click', () => {
+      const imgEl = document.createElement('img');
+      imgEl.src = base64;
+      const removeBtn = document.createElement('button');
+      removeBtn.className = '__vf-image-thumb-remove';
+      removeBtn.textContent = '×';
+      thumb.appendChild(imgEl);
+      thumb.appendChild(removeBtn);
+      removeBtn.addEventListener('click', () => {
         const idx = images.indexOf(base64);
         if (idx > -1) images.splice(idx, 1);
         thumb.remove();
       });
       thumbsContainer.appendChild(thumb);
     }
+
+    // Pre-render existing images when editing
+    images.forEach((b64) => {
+      const thumb = document.createElement('div');
+      thumb.className = '__vf-image-thumb';
+      const imgEl = document.createElement('img');
+      imgEl.src = b64;
+      const removeBtn = document.createElement('button');
+      removeBtn.className = '__vf-image-thumb-remove';
+      removeBtn.textContent = '×';
+      thumb.appendChild(imgEl);
+      thumb.appendChild(removeBtn);
+      removeBtn.addEventListener('click', () => {
+        const idx = images.indexOf(b64);
+        if (idx > -1) images.splice(idx, 1);
+        thumb.remove();
+      });
+      thumbsContainer.appendChild(thumb);
+    });
 
     imageBtn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -575,6 +687,7 @@
     fileInput.addEventListener('change', async (e) => {
       for (const file of e.target.files) {
         const b64 = await readFileAsBase64(file);
+        images.push(b64);
         addImageThumb(b64);
       }
     });
@@ -587,6 +700,7 @@
       for (const file of e.dataTransfer.files) {
         if (file.type.startsWith('image/')) {
           const b64 = await readFileAsBase64(file);
+          images.push(b64);
           addImageThumb(b64);
         }
       }
@@ -600,6 +714,7 @@
           e.preventDefault();
           const file = item.getAsFile();
           const b64 = await readFileAsBase64(file);
+          images.push(b64);
           addImageThumb(b64);
         }
       }
@@ -607,20 +722,44 @@
 
     closeBtn.addEventListener('click', closePopup);
     cancelBtn.addEventListener('click', closePopup);
-    saveBtn.addEventListener('click', () => {
+    saveBtn.addEventListener('click', async () => {
       const text = textarea.value.trim();
       if (!text && images.length === 0) { closePopup(); return; }
 
+      // Update existing
+      if (existing) {
+        existing.text = text;
+        existing.images = images.slice();
+        existing.updatedAt = new Date().toISOString();
+        saveAnnotations();
+        closePopup();
+        scheduleVisualRefresh();
+        updateToolbar();
+        return;
+      }
+
+      // Take snapshot BEFORE popup is torn down (element still visible under backdrop).
+      // Hide highlight/tooltip/popup briefly for a clean capture, then close popup.
+      hideHighlight();
+      const savedPopupDisplay = popupEl.style.display;
+      const savedBackdropDisplay = backdropEl ? backdropEl.style.display : null;
+      popupEl.style.display = 'none';
+      if (backdropEl) backdropEl.style.display = 'none';
+      // Wait a frame so the browser paints without our overlays before capture.
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const snapshot = await captureElementSnapshot(el);
+      popupEl.style.display = savedPopupDisplay;
+      if (backdropEl) backdropEl.style.display = savedBackdropDisplay;
+
       const sourceMap = getSourceMapping(el);
       const ann = {
-        // Core fields for Claude Code
+        id: generateId(),
         tagName: el.tagName.toLowerCase(),
-        text,  // user's annotation/feedback
+        text,
         images: [...images],
         createdAt: new Date().toISOString(),
       };
 
-      // Source mapping (most valuable for CC)
       if (sourceMap) {
         if (sourceMap.framework) ann.framework = sourceMap.framework;
         if (sourceMap.component) ann.component = sourceMap.component;
@@ -630,19 +769,17 @@
         if (sourceMap.attributes) ann.attributes = sourceMap.attributes;
         if (sourceMap.innerText) ann.innerText = sourceMap.innerText;
         if (sourceMap.domPath) ann.domPath = sourceMap.domPath;
+        if (sourceMap.tailwindClasses) ann.tailwindClasses = sourceMap.tailwindClasses;
       }
 
-      // ID and data-testid (useful for CC)
       if (el.id) ann.elementId = el.id;
       if (el.dataset?.testid) ann.testId = el.dataset.testid;
-
-      // Selector as fallback (keep for storage/redraw pins)
       ann.selector = selector;
+      if (snapshot) ann.snapshot = snapshot;
 
-      // Console errors captured around this annotation
-      if (capturedErrors.length > 0) {
-        ann.consoleErrors = [...capturedErrors];
-      }
+      const errs = recentErrors();
+      if (errs.length > 0) ann.consoleErrors = errs;
+
       annotations.push(ann);
       saveAnnotations();
       addPin(el, images.length > 0, annotations.length);
@@ -650,7 +787,6 @@
       updateToolbar();
     });
 
-    // Force focus on textarea with a slight delay
     setTimeout(() => textarea.focus(), 50);
   }
 
@@ -659,17 +795,74 @@
     if (popupEl) { popupEl.remove(); popupEl = null; }
   }
 
+  function scheduleVisualRefresh() {
+    if (!active || pinRefreshFrame) return;
+
+    pinRefreshFrame = window.requestAnimationFrame(() => {
+      pinRefreshFrame = null;
+      if (!active) return;
+
+      redrawPins();
+
+      if (!popupEl && hoveredEl && document.documentElement.contains(hoveredEl)) {
+        showHighlight(hoveredEl);
+      } else {
+        hideHighlight();
+      }
+    });
+  }
+
+  function stopScheduledRefresh() {
+    if (!pinRefreshFrame) return;
+    window.cancelAnimationFrame(pinRefreshFrame);
+    pinRefreshFrame = null;
+  }
+
+  function onViewportChanged() {
+    if (!active || (!annotations.length && !hoveredEl)) return;
+    scheduleVisualRefresh();
+  }
+
+  function startLayoutObservers() {
+    window.addEventListener('scroll', onViewportChanged, true);
+    window.addEventListener('resize', onViewportChanged, true);
+
+    if (domObserver) return;
+
+    domObserver = new MutationObserver(() => {
+      if (active && (annotations.length || hoveredEl)) {
+        scheduleVisualRefresh();
+      }
+    });
+
+    domObserver.observe(document.documentElement, {
+      childList: true,
+      subtree: true,
+    });
+  }
+
+  function stopLayoutObservers() {
+    window.removeEventListener('scroll', onViewportChanged, true);
+    window.removeEventListener('resize', onViewportChanged, true);
+
+    if (!domObserver) return;
+    domObserver.disconnect();
+    domObserver = null;
+  }
+
   // --- Pins ---
   function addPin(el, hasImage, num) {
     const rect = el.getBoundingClientRect();
     const pin = document.createElement('div');
     pin.className = `__vf-pin ${hasImage ? '__vf-pin-image' : '__vf-pin-text'} __vf-root`;
     pin.style.position = 'fixed';
-    pin.style.top = (rect.top - 12) + 'px';
-    pin.style.left = (rect.right - 12) + 'px';
-    pin.textContent = hasImage ? '🖼' : '📌';
-    pin.innerHTML += `<span class="__vf-pin-number">${num}</span>`;
-    pin.title = `注解 #${num}`;
+    pin.style.top = (rect.top - 11) + 'px';
+    pin.style.left = (rect.right - 11) + 'px';
+    const iconSvg = hasImage
+      ? '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>'
+      : '<svg viewBox="0 0 24 24"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>';
+    pin.innerHTML = `${iconSvg}<span class="__vf-pin-number">${num}</span>`;
+    pin.title = `标注 #${num}`;
     document.body.appendChild(pin);
     pinEls.push(pin);
   }
@@ -679,24 +872,79 @@
     pinEls = [];
   }
 
+  // Score candidate elements against an annotation's saved hints. Higher = better.
+  function scoreCandidate(candidate, ann) {
+    let score = 0;
+    if (!candidate) return -Infinity;
+    if (ann.elementId && candidate.id === ann.elementId) score += 100;
+    if (ann.testId && candidate.dataset?.testid === ann.testId) score += 80;
+    if (ann.tagName && candidate.tagName?.toLowerCase() === ann.tagName) score += 5;
+    if (ann.innerText) {
+      const t = candidate.innerText?.trim() || '';
+      if (t === ann.innerText) score += 40;
+      else if (ann.innerText.length > 3 && t.includes(ann.innerText.slice(0, 60))) score += 20;
+    }
+    if (ann.domPath) {
+      const cur = getDomPath(candidate);
+      if (cur === ann.domPath) score += 30;
+    }
+    return score;
+  }
+
+  // Find the target element for a stored annotation. Tries stable hints first,
+  // then falls back to selector + innerText + domPath scoring.
+  function findAnnotationTarget(ann) {
+    if (ann.elementId) {
+      const byId = document.getElementById(ann.elementId);
+      if (byId) return byId;
+    }
+    if (ann.testId) {
+      try {
+        const byTest = document.querySelector(`[data-testid="${ann.testId.replace(/"/g, '\\"')}"]`);
+        if (byTest) return byTest;
+      } catch {}
+    }
+
+    // Try selector — but with dynamic content, :nth-of-type positions drift.
+    // Collect candidates and pick the best-scoring one.
+    const candidates = new Set();
+    if (ann.selector) {
+      try {
+        document.querySelectorAll(ann.selector).forEach((n) => candidates.add(n));
+      } catch {}
+    }
+    if (ann.tagName && candidates.size === 0 && (ann.innerText || ann.domPath)) {
+      try {
+        document.querySelectorAll(ann.tagName).forEach((n) => candidates.add(n));
+      } catch {}
+    }
+
+    let best = null;
+    let bestScore = -Infinity;
+    for (const c of candidates) {
+      const s = scoreCandidate(c, ann);
+      if (s > bestScore) { bestScore = s; best = c; }
+    }
+    return best;
+  }
+
   function redrawPins() {
     clearPins();
     annotations.forEach((ann, idx) => {
-      try {
-        const el = document.querySelector(ann.selector);
-        if (el) addPin(el, ann.images && ann.images.length > 0, idx + 1);
-      } catch {}
+      const el = findAnnotationTarget(ann);
+      if (el) addPin(el, ann.images && ann.images.length > 0, idx + 1);
     });
   }
 
   // --- Toolbar ---
   function createToolbar() {
+    if (!IS_TOP_FRAME) return;
     toolbarEl = document.createElement('div');
     toolbarEl.className = '__vf-toolbar __vf-root';
     toolbarEl.innerHTML = `
       <span class="__vf-toolbar-indicator"></span>
       <span>Visual Feedback</span>
-      <span class="__vf-toolbar-text __vf-toolbar-count">0 注解</span>
+      <span class="__vf-toolbar-text __vf-toolbar-count">0 标注</span>
       <span class="__vf-toolbar-shortcut">Ctrl+Shift+D</span>
     `;
     document.body.appendChild(toolbarEl);
@@ -705,7 +953,7 @@
   function updateToolbar() {
     if (!toolbarEl) return;
     const countEl = toolbarEl.querySelector('.__vf-toolbar-count');
-    if (countEl) countEl.textContent = `${annotations.length} 注解`;
+    if (countEl) countEl.textContent = `${annotations.length} 标注`;
   }
 
   function removeToolbar() {
@@ -716,33 +964,77 @@
   function saveAnnotations() {
     chrome.runtime.sendMessage({
       type: 'SAVE_ANNOTATIONS',
-      data: { url: location.href, annotations }
-    }).catch(() => {});
-    chrome.runtime.sendMessage({ type: 'ANNOTATION_UPDATED', data: { url: location.href } }).catch(() => {});
+      data: { url: currentPageUrl, annotations }
+    }, (res) => {
+      if (chrome.runtime.lastError || res?.error) {
+        console.warn('[VisualFeedback] Save failed:', res?.error || chrome.runtime.lastError?.message);
+      }
+    });
   }
 
   function loadAnnotations() {
-    chrome.runtime.sendMessage({ type: 'GET_ANNOTATIONS', data: { url: location.href } }, (res) => {
+    const url = currentPageUrl;
+
+    chrome.runtime.sendMessage({ type: 'GET_ANNOTATIONS', data: { url } }, (res) => {
+      if (url !== currentPageUrl) return;
+
       if (res && res.annotations) {
         annotations = res.annotations;
       } else {
         annotations = [];
       }
       if (active) {
-        redrawPins();
+        scheduleVisualRefresh();
         updateToolbar();
       }
+    });
+  }
+
+  function notifyPageContextChanged() {
+    chrome.runtime.sendMessage({
+      type: 'PAGE_CONTEXT_CHANGED',
+      data: { url: currentPageUrl },
+    }).catch(() => {});
+  }
+
+  function handleLocationChange() {
+    const nextUrl = location.href;
+    if (nextUrl === currentPageUrl) return;
+
+    currentPageUrl = nextUrl;
+    hoveredEl = null;
+    hideHighlight();
+    closePopup();
+
+    if (active) {
+      loadAnnotations();
+    } else {
+      annotations = [];
+    }
+
+    notifyPageContextChanged();
+  }
+
+  function installHistoryListeners() {
+    window.addEventListener('popstate', () => queueMicrotask(handleLocationChange), true);
+    window.addEventListener('hashchange', () => queueMicrotask(handleLocationChange), true);
+  }
+
+  function requestStateChange(nextActive) {
+    chrome.runtime.sendMessage({
+      type: 'SET_STATE',
+      data: { active: nextActive }
+    }).catch(() => {
+      if (nextActive) activate();
+      else deactivate();
     });
   }
 
   // --- Event Handlers ---
   function onMouseMove(e) {
     if (!active) return;
-    // When popup is open, don't interfere with user interaction at all
     if (popupEl) { hideHighlight(); return; }
-    // Use e.target for hover detection — works correctly even inside
-    // modals/dialogs with high z-index or overlay backdrops
-    const el = e.target;
+    const el = deepTarget(e);
     if (!el || isOverlayElement(el)) { hideHighlight(); return; }
     if (el !== hoveredEl) {
       hoveredEl = el;
@@ -752,11 +1044,8 @@
 
   function onClick(e) {
     if (!active) return;
-    // When popup is open, the backdrop handles click-outside.
-    // Just ignore everything in this handler.
     if (popupEl) return;
-    // Normal mode: user clicks an element to annotate
-    const el = e.target;
+    const el = deepTarget(e);
     if (!el || isOverlayElement(el)) return;
     e.preventDefault();
     e.stopPropagation();
@@ -767,7 +1056,7 @@
   function onKeyDown(e) {
     if (e.ctrlKey && e.shiftKey && e.key === 'D') {
       e.preventDefault();
-      if (active) deactivate(); else activate();
+      requestStateChange(!active);
     }
     if (e.key === 'Escape' && popupEl) {
       closePopup();
@@ -778,6 +1067,7 @@
   function activate() {
     if (active) return;
     active = true;
+    currentPageUrl = location.href;
 
     highlightBox = document.createElement('div');
     highlightBox.className = '__vf-content-overlay __vf-root';
@@ -792,11 +1082,10 @@
     document.body.appendChild(tooltipEl);
 
     createToolbar();
+    startLayoutObservers();
     loadAnnotations();
-
     document.addEventListener('mousemove', onMouseMove, true);
     document.addEventListener('click', onClick, true);
-    document.addEventListener('keydown', onKeyDown, true);
   }
 
   function deactivate() {
@@ -806,38 +1095,66 @@
     document.removeEventListener('mousemove', onMouseMove, true);
     document.removeEventListener('click', onClick, true);
 
+    hoveredEl = null;
     hideHighlight();
     closePopup();
     clearPins();
     removeToolbar();
+    stopLayoutObservers();
+    stopScheduledRefresh();
     if (highlightBox) { highlightBox.remove(); highlightBox = null; }
     if (tooltipEl) { tooltipEl.remove(); tooltipEl = null; }
   }
 
   // --- Message Listener ---
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-    if (msg.type === 'STATE_CHANGED') {
+    if (msg.type === 'PING') {
+      sendResponse({ ok: true });
+    } else if (msg.type === 'STATE_CHANGED') {
       if (msg.data.active) activate(); else deactivate();
       sendResponse({ ok: true });
     } else if (msg.type === 'GET_PAGE_ANNOTATIONS') {
-      sendResponse({ annotations, url: location.href });
+      sendResponse({ annotations, url: currentPageUrl });
     } else if (msg.type === 'CLEAR_PAGE_ANNOTATIONS') {
       annotations = [];
       clearPins();
       updateToolbar();
-      // Don't call saveAnnotations() here — storage is already cleared by background
       sendResponse({ ok: true });
     } else if (msg.type === 'SYNC_ANNOTATIONS') {
-      // Reload annotations from storage to stay in sync
       loadAnnotations();
+      sendResponse({ ok: true });
+    } else if (msg.type === 'EDIT_ANNOTATION') {
+      const { annotationId, index } = msg.data || {};
+      let idx = -1;
+      if (annotationId) idx = annotations.findIndex(a => a.id === annotationId);
+      if (idx < 0 && Number.isInteger(index)) idx = index;
+      if (idx < 0 || !annotations[idx]) {
+        sendResponse({ ok: false, error: 'annotation not found' });
+        return;
+      }
+      const ann = annotations[idx];
+      const el = findAnnotationTarget(ann);
+      if (!el) {
+        sendResponse({ ok: false, error: 'element not on page' });
+        return;
+      }
+      // Ensure activation so popup can render cleanly
+      if (!active) activate();
+      el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      setTimeout(() => showPopup(el, { editingIndex: idx }), 200);
+      sendResponse({ ok: true });
+    } else if (msg.type === 'CONTEXT_MENU_ANNOTATE') {
+      // Right-click menu triggered from background; annotate the current hover
+      // or fall back to activation prompt.
+      if (!active) activate();
+      if (hoveredEl) showPopup(hoveredEl);
       sendResponse({ ok: true });
     }
   });
 
-  // Always listen for keyboard shortcut
   document.addEventListener('keydown', onKeyDown, true);
+  installHistoryListeners();
 
-  // Check if should be active on load
   chrome.runtime.sendMessage({ type: 'GET_STATE', data: {} }, (res) => {
     if (res && res.active) activate();
   });

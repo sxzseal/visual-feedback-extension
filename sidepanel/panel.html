@@ -3,177 +3,435 @@
 <head>
 <meta charset="utf-8">
 <style>
+  :root {
+    --vf-bg: #ffffff;
+    --vf-bg-subtle: #fafafa;
+    --vf-bg-hover: #f5f5f5;
+    --vf-fg: #0a0a0a;
+    --vf-fg-muted: #737373;
+    --vf-fg-subtle: #a3a3a3;
+    --vf-border: #e5e5e5;
+    --vf-border-strong: #d4d4d4;
+    --vf-primary: #0a0a0a;
+    --vf-primary-hover: #262626;
+    --vf-primary-fg: #ffffff;
+    --vf-danger: #dc2626;
+    --vf-danger-bg: #fef2f2;
+    --vf-radius-sm: 6px;
+    --vf-radius-md: 8px;
+  }
+
   * { margin: 0; padding: 0; box-sizing: border-box; }
+
   body {
-    background: #1e1e2e;
-    color: #e0e0e0;
-    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    background: var(--vf-bg);
+    color: var(--vf-fg);
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif;
     font-size: 13px;
+    line-height: 1.5;
     padding: 16px;
     min-width: 320px;
+    -webkit-font-smoothing: antialiased;
   }
+
+  svg { display: block; }
+  .icon { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+  .icon-sm { width: 14px; height: 14px; }
+
   .header {
     display: flex;
     align-items: center;
     justify-content: space-between;
     margin-bottom: 16px;
     padding-bottom: 12px;
-    border-bottom: 1px solid #3a3a4e;
+    border-bottom: 1px solid var(--vf-border);
   }
-  .header h1 { font-size: 15px; color: #4CAF50; font-weight: 600; }
-  .header-count { font-size: 12px; color: #888; }
+  .header h1 {
+    font-size: 14px;
+    color: var(--vf-fg);
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+  .header-count {
+    font-size: 12px;
+    color: var(--vf-fg-muted);
+  }
+
   .annotation-list {
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 8px;
     margin-bottom: 16px;
     max-height: calc(100vh - 140px);
     overflow-y: auto;
+    padding-right: 2px;
   }
+
   .annotation-card {
-    background: #2a2a3e;
-    border: 1px solid #3a3a4e;
-    border-radius: 10px;
+    background: var(--vf-bg);
+    border: 1px solid var(--vf-border);
+    border-radius: var(--vf-radius-md);
     padding: 12px;
+    transition: border-color 0.15s, background 0.15s;
   }
+  .annotation-card:hover {
+    border-color: var(--vf-border-strong);
+    background: var(--vf-bg-subtle);
+  }
+
   .ann-header {
     display: flex;
     justify-content: space-between;
-    align-items: flex-start;
+    align-items: center;
+    gap: 8px;
     margin-bottom: 8px;
   }
   .ann-selector {
-    font-family: 'SF Mono', monospace;
+    font-family: ui-monospace, 'SF Mono', 'Menlo', monospace;
     font-size: 11px;
-    color: #4CAF50;
-    background: rgba(76,175,80,0.1);
+    color: var(--vf-fg);
+    background: var(--vf-bg-subtle);
     padding: 2px 6px;
     border-radius: 4px;
+    border: 1px solid var(--vf-border);
     max-width: 240px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    flex: 1;
   }
-  .ann-delete {
-    background: none;
+  .ann-actions {
+    display: flex;
+    gap: 2px;
+    flex-shrink: 0;
+  }
+  .ann-edit {
+    background: transparent;
     border: none;
-    color: #666;
+    color: var(--vf-fg-subtle);
     cursor: pointer;
-    font-size: 14px;
-    padding: 2px 4px;
+    padding: 4px;
+    border-radius: 4px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: background 0.15s, color 0.15s;
   }
-  .ann-delete:hover { color: #f44336; }
+  .ann-edit:hover { background: var(--vf-bg-hover); color: var(--vf-fg); }
+  .ann-delete {
+    background: transparent;
+    border: none;
+    color: var(--vf-fg-subtle);
+    cursor: pointer;
+    padding: 4px;
+    border-radius: 4px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: background 0.15s, color 0.15s;
+    flex-shrink: 0;
+  }
+  .ann-delete:hover {
+    background: var(--vf-danger-bg);
+    color: var(--vf-danger);
+  }
+
   .ann-meta {
     font-size: 11px;
-    color: #666;
+    color: var(--vf-fg-subtle);
     margin-bottom: 8px;
+    font-family: ui-monospace, 'SF Mono', monospace;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
   }
+  .ann-meta .divider { color: var(--vf-border-strong); }
+
   .ann-text {
-    background: #1e1e2e;
-    padding: 8px;
-    border-radius: 6px;
+    background: var(--vf-bg-subtle);
+    border: 1px solid var(--vf-border);
+    padding: 8px 10px;
+    border-radius: var(--vf-radius-sm);
     font-size: 12px;
-    line-height: 1.5;
+    line-height: 1.55;
     margin-bottom: 8px;
+    color: var(--vf-fg);
+    word-break: break-word;
   }
+
   .ann-images {
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
   }
   .ann-images img {
-    width: 60px;
-    height: 60px;
+    width: 56px;
+    height: 56px;
     object-fit: cover;
-    border-radius: 6px;
-    border: 1px solid #3a3a4e;
+    border-radius: var(--vf-radius-sm);
+    border: 1px solid var(--vf-border);
     cursor: pointer;
+    transition: border-color 0.15s;
   }
   .ann-images img:hover {
-    border-color: #4CAF50;
-    transform: scale(1.05);
-    transition: all 0.2s;
+    border-color: var(--vf-fg);
   }
+
   .empty-state {
     text-align: center;
-    padding: 40px 20px;
-    color: #555;
+    padding: 48px 20px;
+    color: var(--vf-fg-subtle);
   }
-  .empty-state-icon { font-size: 40px; margin-bottom: 12px; }
-  .footer {
+  .empty-state svg {
+    margin: 0 auto 12px;
+    color: var(--vf-fg-subtle);
+  }
+  .empty-state p:first-of-type {
+    color: var(--vf-fg-muted);
+    font-size: 13px;
+    margin-bottom: 4px;
+  }
+  .empty-state p:last-child {
+    font-size: 11px;
+    color: var(--vf-fg-subtle);
+  }
+
+  .view-tabs {
+    display: flex;
+    gap: 4px;
+    margin-bottom: 12px;
+    border-bottom: 1px solid var(--vf-border);
+  }
+  .view-tab {
+    background: transparent;
+    border: none;
+    padding: 6px 10px;
+    font-size: 12px;
+    color: var(--vf-fg-muted);
+    cursor: pointer;
+    border-bottom: 2px solid transparent;
+    margin-bottom: -1px;
+    font-family: inherit;
+    transition: color 0.15s, border-color 0.15s;
+  }
+  .view-tab.active {
+    color: var(--vf-fg);
+    border-bottom-color: var(--vf-fg);
+    font-weight: 500;
+  }
+  .group-header {
+    font-size: 11px;
+    color: var(--vf-fg-muted);
+    font-family: ui-monospace, 'SF Mono', 'Menlo', monospace;
+    padding: 8px 2px 4px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .group-header .group-count {
+    background: var(--vf-bg-subtle);
+    border: 1px solid var(--vf-border);
+    border-radius: 8px;
+    padding: 0 6px;
+    font-size: 10px;
+  }
+  .snapshot-strip {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 8px;
+  }
+  .snapshot-strip img {
+    max-width: 100%;
+    max-height: 120px;
+    border-radius: var(--vf-radius-sm);
+    border: 1px solid var(--vf-border);
+    cursor: pointer;
+  }
+  .snapshot-strip .snapshot-label {
+    position: absolute;
+    top: 4px;
+    left: 4px;
+    font-size: 9px;
+    color: #fff;
+    background: rgba(0,0,0,0.6);
+    padding: 1px 4px;
+    border-radius: 3px;
+  }
+  .snapshot-wrap { position: relative; }
     position: sticky;
     bottom: 0;
-    background: #1e1e2e;
+    background: var(--vf-bg);
     padding-top: 12px;
-    border-top: 1px solid #3a3a4e;
+    border-top: 1px solid var(--vf-border);
     display: flex;
+    flex-direction: column;
     gap: 8px;
-    flex-wrap: wrap;
   }
-  .btn {
-    padding: 8px 14px;
-    border: none;
-    border-radius: 6px;
+  .footer-row {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+  .toggle-inline-images {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--vf-fg-muted);
+    cursor: pointer;
+    user-select: none;
+  }
+  .toggle-inline-images input {
+    margin: 0;
+    accent-color: var(--vf-primary);
+  }
+  .footer-tools {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+  .btn-icon {
+    padding: 6px 8px;
+    border: 1px solid var(--vf-border);
+    border-radius: var(--vf-radius-sm);
+    background: var(--vf-bg);
+    color: var(--vf-fg-muted);
     cursor: pointer;
     font-size: 11px;
-    font-weight: 500;
-    transition: all 0.2s;
-    flex: 1;
-    min-width: 100px;
-    text-align: center;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-family: inherit;
   }
-  .btn-primary { background: #4CAF50; color: #fff; }
-  .btn-primary:hover { background: #66BB6A; }
-  .btn-secondary { background: #2a2a3e; color: #e0e0e0; border: 1px solid #3a3a4e; }
-  .btn-secondary:hover { background: #3a3a4e; }
-  .btn-danger { background: transparent; color: #f44336; border: 1px solid rgba(244,67,54,0.3); }
-  .btn-danger:hover { background: rgba(244,67,54,0.1); }
+  .btn-icon:hover { background: var(--vf-bg-hover); color: var(--vf-fg); }
+  .btn {
+    padding: 8px 12px;
+    border: 1px solid var(--vf-border);
+    border-radius: var(--vf-radius-sm);
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 500;
+    font-family: inherit;
+    transition: background 0.15s, border-color 0.15s, color 0.15s;
+    flex: 1;
+    min-width: 90px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    background: var(--vf-bg);
+    color: var(--vf-fg);
+  }
+  .btn:hover { background: var(--vf-bg-hover); border-color: var(--vf-border-strong); }
+  .btn-primary {
+    background: var(--vf-primary);
+    color: var(--vf-primary-fg);
+    border-color: var(--vf-primary);
+  }
+  .btn-primary:hover {
+    background: var(--vf-primary-hover);
+    border-color: var(--vf-primary-hover);
+  }
+  .btn-danger {
+    color: var(--vf-danger);
+  }
+  .btn-danger:hover {
+    background: var(--vf-danger-bg);
+    border-color: var(--vf-danger);
+  }
+
   .feedback {
     display: none;
     text-align: center;
-    color: #4CAF50;
-    font-size: 11px;
+    color: var(--vf-fg);
+    font-size: 12px;
     padding: 8px;
   }
+  .feedback.show { display: flex; align-items: center; justify-content: center; gap: 6px; }
+  .feedback svg { color: #16a34a; }
+
   /* Image modal */
   .img-modal {
     display: none;
     position: fixed;
     top: 0; left: 0; right: 0; bottom: 0;
-    background: rgba(0,0,0,0.85);
+    background: rgba(10, 10, 10, 0.75);
     z-index: 9999;
     align-items: center;
     justify-content: center;
     cursor: pointer;
+    backdrop-filter: blur(4px);
   }
   .img-modal.show { display: flex; }
   .img-modal img {
     max-width: 90%;
     max-height: 90%;
-    border-radius: 8px;
+    border-radius: var(--vf-radius-md);
+    box-shadow: 0 10px 40px rgba(0,0,0,0.3);
   }
+
+  /* Scrollbar */
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--vf-border); border-radius: 3px; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--vf-border-strong); }
 </style>
 </head>
 <body>
   <div class="header">
-    <h1>🎨 Visual Feedback</h1>
-    <span class="header-count" id="headerCount">0 注解</span>
+    <h1>Visual Feedback</h1>
+    <span class="header-count" id="headerCount">0 条标注</span>
+  </div>
+
+  <div class="view-tabs">
+    <button class="view-tab active" data-view="list" id="tabList">列表</button>
+    <button class="view-tab" data-view="component" id="tabComponent">按组件</button>
   </div>
 
   <div class="annotation-list" id="annotationList">
     <div class="empty-state">
-      <div class="empty-state-icon">📌</div>
-      <p>还没有注解</p>
-      <p style="margin-top:4px;font-size:11px;">在页面上点击元素开始标注</p>
+      <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+      <p>还没有标注</p>
+      <p>在页面上点击元素开始标注</p>
     </div>
   </div>
 
-  <div class="feedback" id="feedback">✅ 已复制到剪贴板！</div>
+  <div class="feedback" id="feedback">
+    <svg class="icon icon-sm" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>
+    <span>已复制到剪贴板</span>
+  </div>
 
   <div class="footer">
-    <button class="btn btn-primary" id="btnCopyMd">📋 Markdown</button>
-    <button class="btn btn-secondary" id="btnCopyJson">📋 JSON</button>
-    <button class="btn btn-danger" id="btnClear">🗑 清除</button>
+    <div class="footer-row">
+      <label class="toggle-inline-images">
+        <input type="checkbox" id="chkInlineImages" checked>
+        <span>包含参考图 (base64)</span>
+      </label>
+    </div>
+    <div class="footer-row">
+      <button class="btn btn-primary" id="btnCopyMd">
+        <svg class="icon icon-sm" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+        <span>Markdown</span>
+      </button>
+      <button class="btn" id="btnCopyJson">
+        <svg class="icon icon-sm" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+        <span>JSON</span>
+      </button>
+      <button class="btn btn-danger" id="btnClear" title="清除所有标注">
+        <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+        <span>清除</span>
+      </button>
+    </div>
+    <div class="footer-row footer-tools">
+      <button class="btn-icon" id="btnDownloadMd" title="下载为 Markdown 文件">
+        <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        <span>下载 .md</span>
+      </button>
+      <button class="btn-icon" id="btnExportJson" title="导出全部 JSON">导出 JSON</button>
+      <button class="btn-icon" id="btnImportJson" title="从 JSON 文件导入">导入 JSON</button>
+      <input type="file" id="fileImport" accept=".json,application/json" style="display:none">
+    </div>
   </div>
 
   <div class="img-modal" id="imgModal">

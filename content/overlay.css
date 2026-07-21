@@ -2,24 +2,29 @@
 /* All classes prefixed with __vf- to avoid conflicts */
 
 :root {
-  --__vf-accent: #4CAF50;
-  --__vf-accent-hover: #66BB6A;
-  --__vf-bg: #1e1e2e;
-  --__vf-bg-secondary: #2a2a3e;
-  --__vf-text: #e0e0e0;
-  --__vf-text-muted: #888;
-  --__vf-border: #3a3a4e;
-  --__vf-pin-gold: #FFD700;
-  --__vf-pin-purple: #9C27B0;
-  --__vf-danger: #f44336;
+  --__vf-bg: #ffffff;
+  --__vf-bg-subtle: #fafafa;
+  --__vf-bg-hover: #f5f5f5;
+  --__vf-fg: #0a0a0a;
+  --__vf-fg-muted: #737373;
+  --__vf-fg-subtle: #a3a3a3;
+  --__vf-border: #e5e5e5;
+  --__vf-border-strong: #d4d4d4;
+  --__vf-primary: #0a0a0a;
+  --__vf-primary-hover: #262626;
+  --__vf-primary-fg: #ffffff;
+  --__vf-danger: #dc2626;
+  --__vf-danger-bg: #fef2f2;
+  --__vf-pin-text: #0a0a0a;
+  --__vf-pin-image: #7c3aed;
   --__vf-z-base: 2147483640;
 }
 
-/* Box Model Overlays */
+/* Box Model Overlays — keep DevTools-style semantic colors but softer */
 .__vf-margin-overlay {
   position: absolute;
-  background: rgba(255, 87, 34, 0.15);
-  border: 1px dashed rgba(255, 87, 34, 0.5);
+  background: rgba(251, 146, 60, 0.14);
+  border: 1px dashed rgba(251, 146, 60, 0.45);
   pointer-events: none;
   z-index: var(--__vf-z-base);
   transition: all 0.1s ease;
@@ -27,8 +32,8 @@
 
 .__vf-padding-overlay {
   position: absolute;
-  background: rgba(76, 175, 80, 0.15);
-  border: 1px dashed rgba(76, 175, 80, 0.5);
+  background: rgba(74, 222, 128, 0.14);
+  border: 1px dashed rgba(74, 222, 128, 0.45);
   pointer-events: none;
   z-index: calc(var(--__vf-z-base) + 1);
   transition: all 0.1s ease;
@@ -36,7 +41,7 @@
 
 .__vf-border-overlay {
   position: absolute;
-  border: 2px solid rgba(255, 235, 59, 0.8);
+  border: 2px solid rgba(10, 10, 10, 0.7);
   pointer-events: none;
   z-index: calc(var(--__vf-z-base) + 2);
   transition: all 0.1s ease;
@@ -44,8 +49,8 @@
 
 .__vf-content-overlay {
   position: absolute;
-  background: rgba(33, 150, 243, 0.2);
-  border: 1px solid rgba(33, 150, 243, 0.6);
+  background: rgba(96, 165, 250, 0.16);
+  border: 1px solid rgba(96, 165, 250, 0.55);
   pointer-events: none;
   z-index: calc(var(--__vf-z-base) + 3);
   transition: all 0.1s ease;
@@ -54,37 +59,37 @@
 /* Element Info Tooltip */
 .__vf-tooltip {
   position: fixed;
-  background: var(--__vf-bg);
-  color: var(--__vf-text);
+  background: var(--__vf-fg);
+  color: var(--__vf-primary-fg);
   padding: 6px 10px;
   border-radius: 6px;
   font-size: 11px;
-  font-family: 'SF Mono', 'Fira Code', monospace;
-  border: 1px solid var(--__vf-border);
-  box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+  font-family: ui-monospace, 'SF Mono', 'Fira Code', 'Menlo', monospace;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.15);
   pointer-events: none;
   z-index: calc(var(--__vf-z-base) + 10);
   max-width: 400px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  -webkit-font-smoothing: antialiased;
 }
 
 .__vf-tooltip-tag {
-  color: var(--__vf-accent);
-  font-weight: bold;
+  color: #93c5fd;
+  font-weight: 500;
 }
 
 .__vf-tooltip-class {
-  color: #ce9178;
+  color: #fca5a5;
 }
 
 .__vf-tooltip-id {
-  color: #dcdcaa;
+  color: #fcd34d;
 }
 
 .__vf-tooltip-size {
-  color: var(--__vf-text-muted);
+  color: rgba(255,255,255,0.55);
   margin-left: 8px;
 }
 
@@ -98,12 +103,14 @@
   width: 360px;
   max-height: 500px;
   overflow-y: auto;
-  box-shadow: 0 8px 32px rgba(0,0,0,0.6);
-  z-index: 2147483660; /* overridden by inline style in showPopup(); kept as fallback */
+  box-shadow: 0 20px 40px rgba(0,0,0,0.12), 0 4px 12px rgba(0,0,0,0.06);
+  z-index: 2147483660;
   pointer-events: auto;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif;
   font-size: 13px;
-  color: var(--__vf-text);
+  color: var(--__vf-fg);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
 }
 
 .__vf-popup-header {
@@ -111,37 +118,66 @@
   justify-content: space-between;
   align-items: center;
   margin-bottom: 12px;
-  padding-bottom: 8px;
+  padding-bottom: 10px;
   border-bottom: 1px solid var(--__vf-border);
+  gap: 8px;
 }
 
 .__vf-popup-title {
   font-size: 13px;
   font-weight: 600;
-  color: var(--__vf-accent);
+  color: var(--__vf-fg);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  letter-spacing: -0.01em;
+}
+.__vf-popup-title svg {
+  width: 15px;
+  height: 15px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .__vf-popup-close {
-  background: none;
+  background: transparent;
   border: none;
-  color: var(--__vf-text-muted);
-  font-size: 18px;
+  color: var(--__vf-fg-muted);
   cursor: pointer;
-  padding: 0 4px;
+  padding: 4px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   line-height: 1;
+  transition: background 0.15s, color 0.15s;
+}
+.__vf-popup-close svg {
+  width: 14px;
+  height: 14px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .__vf-popup-close:hover {
-  color: var(--__vf-danger);
+  background: var(--__vf-bg-hover);
+  color: var(--__vf-fg);
 }
 
 .__vf-popup-element-info {
-  font-family: 'SF Mono', monospace;
+  font-family: ui-monospace, 'SF Mono', 'Menlo', monospace;
   font-size: 11px;
-  color: var(--__vf-text-muted);
+  color: var(--__vf-fg-muted);
   margin-bottom: 12px;
   padding: 6px 8px;
-  background: var(--__vf-bg-secondary);
+  background: var(--__vf-bg-subtle);
+  border: 1px solid var(--__vf-border);
   border-radius: 6px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -150,69 +186,88 @@
 
 .__vf-textarea {
   width: 100%;
-  min-height: 80px;
-  background: var(--__vf-bg-secondary);
+  min-height: 84px;
+  background: var(--__vf-bg);
   border: 1px solid var(--__vf-border);
   border-radius: 8px;
-  color: var(--__vf-text);
-  padding: 10px;
+  color: var(--__vf-fg);
+  padding: 10px 12px;
   font-size: 13px;
   font-family: inherit;
+  line-height: 1.55;
   resize: vertical;
   outline: none;
-  transition: border-color 0.2s;
+  transition: border-color 0.15s, box-shadow 0.15s;
   box-sizing: border-box;
 }
 
 .__vf-textarea:focus {
-  border-color: var(--__vf-accent);
+  border-color: var(--__vf-fg);
+  box-shadow: 0 0 0 3px rgba(10, 10, 10, 0.06);
 }
 
 .__vf-textarea::placeholder {
-  color: var(--__vf-text-muted);
+  color: var(--__vf-fg-subtle);
 }
 
 /* Image Upload Area */
 .__vf-image-area {
   margin-top: 12px;
-  padding: 12px;
-  border: 2px dashed var(--__vf-border);
+  padding: 14px;
+  border: 1px dashed var(--__vf-border-strong);
   border-radius: 8px;
   text-align: center;
-  transition: border-color 0.2s, background 0.2s;
+  transition: border-color 0.15s, background 0.15s;
+  background: var(--__vf-bg-subtle);
 }
 
 .__vf-image-area.dragging {
-  border-color: var(--__vf-accent);
-  background: rgba(76, 175, 80, 0.05);
+  border-color: var(--__vf-fg);
+  background: var(--__vf-bg-hover);
 }
 
 .__vf-image-area-label {
-  color: var(--__vf-text-muted);
+  color: var(--__vf-fg-muted);
   font-size: 12px;
   margin-bottom: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  justify-content: center;
+  width: 100%;
+}
+.__vf-image-area-label svg {
+  width: 14px;
+  height: 14px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .__vf-image-btn {
-  background: var(--__vf-bg-secondary);
+  background: var(--__vf-bg);
   border: 1px solid var(--__vf-border);
-  color: var(--__vf-text);
+  color: var(--__vf-fg);
   padding: 6px 12px;
   border-radius: 6px;
   cursor: pointer;
   font-size: 12px;
-  transition: background 0.2s;
+  font-family: inherit;
+  transition: background 0.15s, border-color 0.15s;
 }
 
 .__vf-image-btn:hover {
-  background: var(--__vf-border);
+  background: var(--__vf-bg-hover);
+  border-color: var(--__vf-border-strong);
 }
 
 .__vf-image-thumbnails {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 10px;
+  margin-top: 12px;
 }
 
 .__vf-image-thumb {
@@ -228,124 +283,158 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
+  display: block;
 }
 
 .__vf-image-thumb-remove {
   position: absolute;
-  top: 2px;
-  right: 2px;
-  background: rgba(0,0,0,0.7);
-  color: var(--__vf-danger);
+  top: 3px;
+  right: 3px;
+  background: rgba(10, 10, 10, 0.85);
+  color: #fff;
   border: none;
   border-radius: 50%;
   width: 16px;
   height: 16px;
-  font-size: 10px;
+  font-size: 11px;
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
   line-height: 1;
+  padding: 0;
+}
+.__vf-image-thumb-remove:hover {
+  background: var(--__vf-danger);
 }
 
 /* Popup Actions */
 .__vf-popup-actions {
   display: flex;
   gap: 8px;
-  margin-top: 12px;
+  margin-top: 14px;
   justify-content: flex-end;
 }
 
 .__vf-btn {
-  padding: 8px 16px;
+  padding: 8px 14px;
   border-radius: 6px;
-  border: none;
+  border: 1px solid var(--__vf-border);
   cursor: pointer;
   font-size: 12px;
   font-weight: 500;
-  transition: all 0.2s;
+  font-family: inherit;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+  background: var(--__vf-bg);
+  color: var(--__vf-fg);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.__vf-btn svg {
+  width: 14px;
+  height: 14px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .__vf-btn-primary {
-  background: var(--__vf-accent);
-  color: #fff;
+  background: var(--__vf-primary);
+  color: var(--__vf-primary-fg);
+  border-color: var(--__vf-primary);
 }
 
 .__vf-btn-primary:hover {
-  background: var(--__vf-accent-hover);
+  background: var(--__vf-primary-hover);
+  border-color: var(--__vf-primary-hover);
 }
 
 .__vf-btn-secondary {
-  background: var(--__vf-bg-secondary);
-  color: var(--__vf-text);
-  border: 1px solid var(--__vf-border);
+  background: var(--__vf-bg);
+  color: var(--__vf-fg);
+  border-color: var(--__vf-border);
 }
 
 .__vf-btn-secondary:hover {
-  background: var(--__vf-border);
+  background: var(--__vf-bg-hover);
+  border-color: var(--__vf-border-strong);
 }
 
 .__vf-btn-danger {
   background: transparent;
   color: var(--__vf-danger);
-  border: 1px solid var(--__vf-danger);
+  border-color: var(--__vf-border);
 }
 
 .__vf-btn-danger:hover {
-  background: var(--__vf-danger);
-  color: #fff;
+  background: var(--__vf-danger-bg);
+  border-color: var(--__vf-danger);
 }
 
 /* Annotation Pins */
 .__vf-pin {
   position: absolute;
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   border-radius: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 14px;
   cursor: pointer;
   z-index: calc(var(--__vf-z-base) + 5);
-  box-shadow: 0 2px 8px rgba(0,0,0,0.4);
-  transition: transform 0.2s;
+  box-shadow: 0 2px 6px rgba(0,0,0,0.2);
+  transition: transform 0.15s ease;
   user-select: none;
+  color: #fff;
+}
+.__vf-pin svg {
+  width: 12px;
+  height: 12px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .__vf-pin:hover {
-  transform: scale(1.3);
+  transform: scale(1.15);
 }
 
 .__vf-pin-text {
-  background: var(--__vf-pin-gold);
-  border: 2px solid #b8860b;
+  background: var(--__vf-pin-text);
+  border: 2px solid #ffffff;
 }
 
 .__vf-pin-image {
-  background: var(--__vf-pin-purple);
-  border: 2px solid #7b1fa2;
+  background: var(--__vf-pin-image);
+  border: 2px solid #ffffff;
 }
 
 .__vf-pin-number {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   font-size: 9px;
-  font-weight: bold;
-  color: #000;
+  font-weight: 600;
+  color: var(--__vf-fg);
   position: absolute;
-  bottom: -2px;
-  right: -2px;
-  background: #fff;
+  bottom: -3px;
+  right: -3px;
+  background: #ffffff;
   border-radius: 50%;
-  width: 12px;
-  height: 12px;
+  width: 13px;
+  height: 13px;
   display: flex;
   align-items: center;
   justify-content: center;
+  box-shadow: 0 1px 2px rgba(0,0,0,0.2);
 }
 
 /* Multi-select highlight */
 .__vf-selected {
-  outline: 2px solid var(--__vf-accent) !important;
+  outline: 2px solid var(--__vf-fg) !important;
   outline-offset: 2px;
 }
 
@@ -356,47 +445,56 @@
   right: 20px;
   background: var(--__vf-bg);
   border: 1px solid var(--__vf-border);
-  border-radius: 10px;
+  border-radius: 999px;
   padding: 8px 14px;
   display: flex;
   align-items: center;
   gap: 10px;
   z-index: calc(var(--__vf-z-base) + 30);
-  box-shadow: 0 4px 16px rgba(0,0,0,0.5);
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.1), 0 2px 6px rgba(0,0,0,0.05);
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif;
   font-size: 12px;
-  color: var(--__vf-text);
+  color: var(--__vf-fg);
+  -webkit-font-smoothing: antialiased;
 }
 
 .__vf-toolbar-indicator {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
-  background: var(--__vf-accent);
-  animation: __vf-pulse 2s infinite;
+  background: #22c55e;
+  box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.18);
+  animation: __vf-pulse 2s ease-in-out infinite;
 }
 
 @keyframes __vf-pulse {
   0%, 100% { opacity: 1; }
-  50% { opacity: 0.4; }
+  50% { opacity: 0.5; }
 }
 
 .__vf-toolbar-text {
-  color: var(--__vf-text-muted);
+  color: var(--__vf-fg-muted);
 }
 
 .__vf-toolbar-shortcut {
-  font-family: 'SF Mono', monospace;
+  font-family: ui-monospace, 'SF Mono', monospace;
   font-size: 10px;
-  color: var(--__vf-text-muted);
-  background: var(--__vf-bg-secondary);
+  color: var(--__vf-fg-muted);
+  background: var(--__vf-bg-subtle);
+  border: 1px solid var(--__vf-border);
   padding: 2px 6px;
   border-radius: 4px;
 }
 
+/* Scrollbar for popup */
+.__vf-popup::-webkit-scrollbar { width: 6px; }
+.__vf-popup::-webkit-scrollbar-track { background: transparent; }
+.__vf-popup::-webkit-scrollbar-thumb { background: var(--__vf-border); border-radius: 3px; }
+.__vf-popup::-webkit-scrollbar-thumb:hover { background: var(--__vf-border-strong); }
+
 /* Animations */
 .__vf-fade-in {
-  animation: __vf-fadeIn 0.2s ease;
+  animation: __vf-fadeIn 0.18s ease;
 }
 
 @keyframes __vf-fadeIn {

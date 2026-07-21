@@ -17,6 +17,24 @@
   try { VF_DEBUG = localStorage.getItem('__vfDebug') === '1'; } catch {}
   function vfLog(...args) { if (VF_DEBUG) console.log('[VisualFeedback]', ...args); }
 
+  // chrome.runtime.sendMessage throws synchronously ("Extension context
+  // invalidated") when the extension is reloaded/updated while an old page's
+  // content script is still running. Wrap every call so callers can rely on
+  // the callback firing (with res=null on failure) and don't crash the page.
+  function sendMessageSafe(msg, cb) {
+    const done = (res) => { try { if (cb) cb(res); } catch (_) {} };
+    if (!chrome.runtime || !chrome.runtime.id) { done(null); return; }
+    try {
+      const p = chrome.runtime.sendMessage(msg, (res) => {
+        void chrome.runtime.lastError;
+        done(res);
+      });
+      if (p && typeof p.catch === 'function') p.catch(() => done(null));
+    } catch (_) {
+      done(null);
+    }
+  }
+
   // --- State ---
   let active = false;
   let annotations = [];
@@ -111,6 +129,31 @@
     return String(str).replace(/([^\w-])/g, '\\$1');
   }
 
+  // Escape for use inside a CSS attribute value literal like [data-testid="..."].
+  function attrEscape(v) {
+    return String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  }
+
+  // Classes with random-looking hash suffixes (`Button_root__ab12cd`, `css-1xzy8w`,
+  // `styled__Btn-sc-a4nqp5-0`) are unstable across builds and useless for grep.
+  function looksLikeHashedClass(cls) {
+    if (!cls) return true;
+    if (/^css-[a-z0-9]{5,}$/i.test(cls)) return true;
+    if (/^[a-z][\w-]*__[A-Za-z0-9]{5,}$/.test(cls)) return true;
+    if (/-sc-[a-z0-9]{6,}(-\d+)?$/i.test(cls)) return true;
+    if (/^[a-z]+_[A-Za-z0-9_-]*_[a-z0-9]{5,}$/i.test(cls)) return true;
+    return false;
+  }
+
+  function isStableId(id) {
+    if (!id || typeof id !== 'string') return false;
+    if (id.length > 50) return false;
+    if (/^[0-9]/.test(id)) return false;
+    if (/^:r[0-9a-z]+:$/i.test(id)) return false;
+    if (/^radix-|^headlessui-|^mui-|^react-aria-/i.test(id)) return false;
+    return true;
+  }
+
   function generateId() {
     return 'vf_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
   }
@@ -125,14 +168,35 @@
   }
 
   function getSelector(el) {
-    if (el.id) return `#${cssEscape(el.id)}`;
+    // Prefer stable identifiers so AI grep hits the JSX literal, not a nth-of-type
+    // that drifts with any sibling reorder.
+    const testId = el.getAttribute && el.getAttribute('data-testid');
+    if (testId) return `[data-testid="${attrEscape(testId)}"]`;
+
+    if (isStableId(el.id)) return `#${cssEscape(el.id)}`;
+
+    const role = el.getAttribute && el.getAttribute('role');
+    const ariaLabel = el.getAttribute && el.getAttribute('aria-label');
+    if (role && ariaLabel) {
+      return `${el.tagName.toLowerCase()}[role="${attrEscape(role)}"][aria-label="${attrEscape(ariaLabel)}"]`;
+    }
+    if (ariaLabel) {
+      return `${el.tagName.toLowerCase()}[aria-label="${attrEscape(ariaLabel)}"]`;
+    }
+
     const parts = [];
     let current = el;
     while (current && current !== document.body && current !== document.documentElement) {
       let part = current.tagName.toLowerCase();
-      if (current.id) { parts.unshift(`#${cssEscape(current.id)}`); break; }
+      const curTestId = current.getAttribute && current.getAttribute('data-testid');
+      if (curTestId) { parts.unshift(`[data-testid="${attrEscape(curTestId)}"]`); break; }
+      if (isStableId(current.id)) { parts.unshift(`#${cssEscape(current.id)}`); break; }
       if (current.className && typeof current.className === 'string') {
-        const cls = current.className.trim().split(/\s+/).filter(c => !c.startsWith('__vf')).slice(0, 2).map(cssEscape).join('.');
+        const cls = current.className.trim().split(/\s+/)
+          .filter(c => c && !c.startsWith('__vf') && !looksLikeHashedClass(c))
+          .slice(0, 2)
+          .map(cssEscape)
+          .join('.');
         if (cls) part += '.' + cls;
       }
       const parent = current.parentElement;
@@ -191,18 +255,54 @@
       if (!name && type.type) name = type.type.displayName || type.type.name;
       if (!name && type.render) name = type.render.displayName || type.render.name;
     }
-    if (!name || name === 'Anonymous' || name.startsWith('_')) return null;
+    if (!name) return null;
+    // Unwrap HOC display names like "withRouter(Inner)", "Connect(Inner)",
+    // "Memo(Inner)", "ForwardRef(Inner)" — grep-relevant name is the inner one.
+    for (let i = 0; i < 3; i++) {
+      const m = name.match(/^(?:with[A-Z]\w*|Connect|Memo|ForwardRef|Observer|Injected|Styled|Anonymous)\(([\w$.]+)\)$/);
+      if (!m) break;
+      name = m[1];
+    }
+    if (!name || name === 'Anonymous' || name === 'Component' || name.startsWith('_')) return null;
     return name;
+  }
+
+  // Keys worth grepping for — enough to disambiguate one <Button/> from another,
+  // small enough that we don't leak arbitrary user data.
+  const PROP_FINGERPRINT_KEYS = [
+    'key', 'id', 'name', 'label', 'title', 'placeholder',
+    'to', 'href', 'src', 'alt', 'type', 'variant', 'size',
+    'role', 'data-testid', 'aria-label', 'children',
+  ];
+
+  function getPropsFingerprint(fiber) {
+    const p = fiber && fiber.memoizedProps;
+    if (!p || typeof p !== 'object') return null;
+    const out = {};
+    for (const key of PROP_FINGERPRINT_KEYS) {
+      const v = p[key];
+      if (v == null) continue;
+      const t = typeof v;
+      if (t !== 'string' && t !== 'number' && t !== 'boolean') continue;
+      const s = String(v).trim();
+      if (!s) continue;
+      out[key] = s.length <= 80 ? s : s.slice(0, 80) + '...';
+    }
+    return Object.keys(out).length > 0 ? out : null;
   }
 
   const FRAMEWORK_NOISE = new Set([
     'BrowserRouter', 'HashRouter', 'MemoryRouter', 'Router', 'Routes', 'Route',
-    'Switch', 'Redirect', 'Link', 'NavLink',
+    'Switch', 'Redirect', 'Link', 'NavLink', 'Outlet', 'Navigate',
     'Provider', 'Consumer', 'ContextProvider', 'ContextConsumer',
-    'Suspense', 'SuspenseList', 'StrictMode', 'Fragment', 'Profiler',
+    'Suspense', 'SuspenseList', 'StrictMode', 'Fragment', 'Profiler', 'Portal',
     'ErrorBoundary', 'QueryClientProvider', 'ReactQueryCacheProvider',
-    'ThemeProvider', 'StylesProvider', 'CacheProvider',
+    'ThemeProvider', 'StylesProvider', 'CacheProvider', 'EmotionCacheProvider',
     'I18nextProvider', 'IntlProvider',
+    'HelmetProvider', 'HelmetDispatcher', 'Helmet',
+    'MotionConfig', 'AnimatePresence', 'LazyMotion',
+    'ForwardRef', 'Memo', 'Slot', 'SlotClone',
+    'Presence', 'Root', 'RootProvider',
   ]);
 
   function getReactFiber(el) {
@@ -231,6 +331,8 @@
           ? { fileName: normalizeFilePath(directOwner._debugSource.fileName), lineNumber: directOwner._debugSource.lineNumber }
           : parseDebugStack(directOwner._debugStack);
         if (src) info.source = src;
+        const props = getPropsFingerprint(directOwner);
+        if (props) info.props = props;
         chain.push(info);
         seen.add(name);
       }
@@ -248,12 +350,31 @@
             ? { fileName: normalizeFilePath(current._debugSource.fileName), lineNumber: current._debugSource.lineNumber }
             : parseDebugStack(current._debugStack);
           if (src) info.source = src;
+          const props = getPropsFingerprint(current);
+          if (props) info.props = props;
           chain.push(info);
         }
       }
       current = current.return;
     }
     return chain;
+  }
+
+  // Nearest React Router <Route> ancestor's path pattern — pinpoints which route
+  // config file to grep (e.g. "/users/:id" locks onto the route declaration).
+  function getRoutePattern(fiber) {
+    let cur = fiber;
+    while (cur) {
+      const t = cur.type;
+      const raw = (t && (t.displayName || t.name)) || '';
+      if (raw === 'Route' || raw === 'RouteImpl' || raw === 'RouteWithFiberInstance') {
+        const props = cur.memoizedProps;
+        const path = props?.path || props?.pattern;
+        if (typeof path === 'string' && path) return path;
+      }
+      cur = cur.return;
+    }
+    return null;
   }
 
   function getVueComponent(el) {
@@ -370,6 +491,9 @@
         result.sourceFile = reactChain[0].source.fileName;
         result.sourceLine = reactChain[0].source.lineNumber;
       }
+
+      const routePattern = hostFiber ? getRoutePattern(hostFiber) : null;
+      if (routePattern) result.routePattern = routePattern;
     }
 
     if (!result.framework) {
@@ -411,6 +535,31 @@
     if (text && text.length <= 200) result.innerText = text;
     else if (text) result.innerText = text.slice(0, 200) + '...';
 
+    // When there's no real text (icon buttons, empty divs, media), record the
+    // best available grep anchor — aria-label / title / placeholder / href / etc.
+    if (!result.innerText) {
+      const tag = el.tagName;
+      const attr = (name) => el.getAttribute && el.getAttribute(name);
+      const svgTitle = el.querySelector && el.querySelector('svg > title');
+      const fallbacks = [
+        attr('aria-label'),
+        attr('title'),
+        attr('alt'),
+        attr('placeholder'),
+        (tag === 'INPUT' || tag === 'TEXTAREA') ? el.value : null,
+        (tag === 'A') ? attr('href') : null,
+        (tag === 'IMG') ? attr('src') : null,
+        svgTitle ? svgTitle.textContent : null,
+      ];
+      for (const raw of fallbacks) {
+        if (typeof raw !== 'string') continue;
+        const v = raw.trim();
+        if (!v) continue;
+        result.textAnchor = v.length <= 200 ? v : v.slice(0, 200) + '...';
+        break;
+      }
+    }
+
     result.domPath = getDomPath(el);
 
     const tailwind = extractTailwindClasses(el);
@@ -442,6 +591,73 @@
     });
   }
 
+  // Recompress user-uploaded images before we base64-inline them into storage
+  // and the AI export. Long-edge clamped to 1600px (aligned with what vision
+  // models downsample to internally); JPEG 0.85 unless the source actually
+  // uses alpha, in which case we keep PNG to avoid a grey background.
+  // Falls back to the raw data URL on any failure so we never lose the image.
+  async function compressImage(file) {
+    const MAX_DIM = 1600;
+    const QUALITY = 0.85;
+    const SKIP_THRESHOLD_BYTES = 200 * 1024;
+
+    try {
+      if (!file || !file.type || !file.type.startsWith('image/')) {
+        return await readFileAsBase64(file);
+      }
+      if (file.type === 'image/gif' || file.type === 'image/svg+xml') {
+        return await readFileAsBase64(file);
+      }
+
+      const rawDataUrl = await readFileAsBase64(file);
+      const img = await new Promise((resolve, reject) => {
+        const image = new Image();
+        image.onload = () => resolve(image);
+        image.onerror = () => reject(new Error('image decode failed'));
+        image.src = rawDataUrl;
+      });
+
+      const longEdge = Math.max(img.naturalWidth, img.naturalHeight);
+      const needsResize = longEdge > MAX_DIM;
+      const smallEnough = file.size <= SKIP_THRESHOLD_BYTES;
+      const isJpeg = file.type === 'image/jpeg';
+      if (!needsResize && smallEnough && isJpeg) return rawDataUrl;
+
+      const scale = needsResize ? MAX_DIM / longEdge : 1;
+      const dw = Math.max(1, Math.round(img.naturalWidth * scale));
+      const dh = Math.max(1, Math.round(img.naturalHeight * scale));
+
+      const canvas = document.createElement('canvas');
+      canvas.width = dw;
+      canvas.height = dh;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0, dw, dh);
+
+      let hasAlpha = false;
+      if (!isJpeg) {
+        try {
+          const sampleW = Math.min(dw, 64);
+          const sampleH = Math.min(dh, 64);
+          const sample = ctx.getImageData(0, 0, sampleW, sampleH).data;
+          for (let i = 3; i < sample.length; i += 4) {
+            if (sample[i] < 255) { hasAlpha = true; break; }
+          }
+        } catch (_) {
+          hasAlpha = true;
+        }
+      }
+
+      const outMime = hasAlpha ? 'image/png' : 'image/jpeg';
+      const out = hasAlpha ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', QUALITY);
+      if (!out || out.length >= rawDataUrl.length) return rawDataUrl;
+      vfLog('compressed', file.type, '->', outMime, Math.round(rawDataUrl.length / 1024) + 'KB ->', Math.round(out.length / 1024) + 'KB');
+      return out;
+    } catch (err) {
+      vfLog('compressImage failed, using raw', err);
+      return readFileAsBase64(file);
+    }
+  }
+
   // Ask background to capture the visible tab, then crop to the element rect.
   // Returns a data URL (jpeg) or null on failure. Uses devicePixelRatio because
   // captureVisibleTab returns physical pixels but getBoundingClientRect is CSS.
@@ -452,7 +668,7 @@
       const dpr = window.devicePixelRatio || 1;
 
       const shot = await new Promise((resolve) => {
-        chrome.runtime.sendMessage({ type: 'CAPTURE_TAB' }, (res) => {
+        sendMessageSafe({ type: 'CAPTURE_TAB' }, (res) => {
           resolve(res && res.dataUrl ? res.dataUrl : null);
         });
       });
@@ -473,7 +689,7 @@
       if (sw < 1 || sh < 1) return null;
 
       // Downscale large captures so we don't bloat storage.
-      const MAX_DIM = 800;
+      const MAX_DIM = 1200;
       const scale = Math.min(1, MAX_DIM / Math.max(sw, sh));
       const dw = Math.round(sw * scale);
       const dh = Math.round(sh * scale);
@@ -526,30 +742,26 @@
   }
 
   // --- Annotation Popup ---
-  // Locate the nearest modal / dropdown / popover host of `el`. When the target
-  // lives inside a focus-trapped or inert-guarded overlay (Ant / MUI / Radix /
-  // native <dialog> / react-focus-lock ...), mounting our popup on <body> gets
-  // its focus stolen back or the textarea becomes inert. Mounting inside the
-  // same host makes `container.contains(popup)` true and dodges the trap.
+  // Locate the nearest modal / drawer host of `el`. When the target lives inside
+  // a focus-trapped or inert-guarded overlay (Ant / MUI / Radix / native <dialog>
+  // / react-focus-lock ...), mounting our popup on <body> gets its focus stolen
+  // back or the textarea becomes inert. Mounting inside the same host makes
+  // `container.contains(popup)` true and dodges the trap.
+  //
+  // Only true modals/drawers qualify — dropdown / menu / listbox / popover
+  // containers have constrained size and close on outside interaction, so
+  // hosting the popup inside them clips it (see the ant-select-dropdown case).
   function findOverlayHost(el) {
     const overlaySelector = [
       '[role="dialog"]',
       '[role="alertdialog"]',
       '[aria-modal="true"]',
       'dialog',
-      '[role="menu"]',
-      '[role="listbox"]',
       '.ant-modal-wrap',
       '.ant-modal',
       '.ant-drawer',
-      '.ant-popover',
-      '.ant-select-dropdown',
-      '.ant-dropdown',
       '.MuiDialog-root',
-      '.MuiPopover-root',
-      '.MuiMenu-root',
-      '[data-radix-popper-content-wrapper]',
-      '[data-radix-portal]',
+      '.MuiDrawer-root',
       '.rc-dialog',
       '.modal',
     ].join(',');
@@ -622,6 +834,27 @@
     popupEl.style.left = left + 'px';
     popupEl.style.zIndex = '2147483660';
 
+    // When overlayHost (or an ancestor) has transform/filter/perspective,
+    // `position: fixed` becomes relative to that ancestor instead of the
+    // viewport. Correct by measuring the actual rect after mount and
+    // shifting by the delta so the popup lands at the intended viewport pos.
+    const applyFixedOffsetCorrection = () => {
+      const actual = popupEl.getBoundingClientRect();
+      const dx = left - actual.left;
+      const dy = top - actual.top;
+      if (dx || dy) {
+        popupEl.style.left = (left + dx) + 'px';
+        popupEl.style.top = (top + dy) + 'px';
+      }
+      if (overlayHost !== document.body) {
+        const b = backdropEl.getBoundingClientRect();
+        if (b.left || b.top) {
+          backdropEl.style.left = (-b.left) + 'px';
+          backdropEl.style.top = (-b.top) + 'px';
+        }
+      }
+    };
+
     popupEl.addEventListener('click', (e) => { e.stopPropagation(); }, false);
     popupEl.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') e.stopPropagation();
@@ -666,6 +899,7 @@
     `;
 
     overlayHost.appendChild(popupEl);
+    applyFixedOffsetCorrection();
 
     const textarea = popupEl.querySelector('.__vf-textarea');
     const imageArea = popupEl.querySelector('.__vf-image-area');
@@ -724,7 +958,7 @@
     fileInput.addEventListener('click', (e) => e.stopPropagation());
     fileInput.addEventListener('change', async (e) => {
       for (const file of e.target.files) {
-        const b64 = await readFileAsBase64(file);
+        const b64 = await compressImage(file);
         images.push(b64);
         addImageThumb(b64);
       }
@@ -737,7 +971,7 @@
       imageArea.classList.remove('dragging');
       for (const file of e.dataTransfer.files) {
         if (file.type.startsWith('image/')) {
-          const b64 = await readFileAsBase64(file);
+          const b64 = await compressImage(file);
           images.push(b64);
           addImageThumb(b64);
         }
@@ -751,7 +985,7 @@
         if (item.type.startsWith('image/')) {
           e.preventDefault();
           const file = item.getAsFile();
-          const b64 = await readFileAsBase64(file);
+          const b64 = await compressImage(file);
           images.push(b64);
           addImageThumb(b64);
         }
@@ -804,8 +1038,10 @@
         if (sourceMap.sourceFile) ann.sourceFile = sourceMap.sourceFile;
         if (sourceMap.sourceLine) ann.sourceLine = sourceMap.sourceLine;
         if (sourceMap.componentChain) ann.componentChain = sourceMap.componentChain;
+        if (sourceMap.routePattern) ann.routePattern = sourceMap.routePattern;
         if (sourceMap.attributes) ann.attributes = sourceMap.attributes;
         if (sourceMap.innerText) ann.innerText = sourceMap.innerText;
+        if (sourceMap.textAnchor) ann.textAnchor = sourceMap.textAnchor;
         if (sourceMap.domPath) ann.domPath = sourceMap.domPath;
         if (sourceMap.tailwindClasses) ann.tailwindClasses = sourceMap.tailwindClasses;
       }
@@ -1000,12 +1236,12 @@
 
   // --- Storage ---
   function saveAnnotations() {
-    chrome.runtime.sendMessage({
+    sendMessageSafe({
       type: 'SAVE_ANNOTATIONS',
       data: { url: currentPageUrl, annotations }
     }, (res) => {
-      if (chrome.runtime.lastError || res?.error) {
-        console.warn('[VisualFeedback] Save failed:', res?.error || chrome.runtime.lastError?.message);
+      if (res?.error) {
+        console.warn('[VisualFeedback] Save failed:', res.error);
       }
     });
   }
@@ -1013,7 +1249,7 @@
   function loadAnnotations() {
     const url = currentPageUrl;
 
-    chrome.runtime.sendMessage({ type: 'GET_ANNOTATIONS', data: { url } }, (res) => {
+    sendMessageSafe({ type: 'GET_ANNOTATIONS', data: { url } }, (res) => {
       if (url !== currentPageUrl) return;
 
       if (res && res.annotations) {
@@ -1029,10 +1265,10 @@
   }
 
   function notifyPageContextChanged() {
-    chrome.runtime.sendMessage({
+    sendMessageSafe({
       type: 'PAGE_CONTEXT_CHANGED',
       data: { url: currentPageUrl },
-    }).catch(() => {});
+    });
   }
 
   function handleLocationChange() {
@@ -1059,10 +1295,11 @@
   }
 
   function requestStateChange(nextActive) {
-    chrome.runtime.sendMessage({
+    sendMessageSafe({
       type: 'SET_STATE',
       data: { active: nextActive }
-    }).catch(() => {
+    }, (res) => {
+      if (res !== null) return;
       if (nextActive) activate();
       else deactivate();
     });
@@ -1089,6 +1326,20 @@
     e.stopPropagation();
     hideHighlight();
     showPopup(el);
+  }
+
+  // Ant Select / native <select> / MUI Menu open on mousedown / pointerdown,
+  // long before `click` reaches our capture handler. If we let them open, the
+  // library mounts a full-viewport backdrop under <body> to catch outside-clicks;
+  // that backdrop then becomes the click target and gets "annotated" (looks like
+  // annotating body). Swallow the pointer/mouse press before the page sees it.
+  function onPointerSuppress(e) {
+    if (!active) return;
+    if (popupEl) return;
+    const el = deepTarget(e);
+    if (!el || isOverlayElement(el)) return;
+    e.preventDefault();
+    e.stopPropagation();
   }
 
   function onKeyDown(e) {
@@ -1123,6 +1374,10 @@
     startLayoutObservers();
     loadAnnotations();
     document.addEventListener('mousemove', onMouseMove, true);
+    document.addEventListener('mousedown', onPointerSuppress, true);
+    document.addEventListener('pointerdown', onPointerSuppress, true);
+    document.addEventListener('mouseup', onPointerSuppress, true);
+    document.addEventListener('pointerup', onPointerSuppress, true);
     document.addEventListener('click', onClick, true);
   }
 
@@ -1131,6 +1386,10 @@
     active = false;
 
     document.removeEventListener('mousemove', onMouseMove, true);
+    document.removeEventListener('mousedown', onPointerSuppress, true);
+    document.removeEventListener('pointerdown', onPointerSuppress, true);
+    document.removeEventListener('mouseup', onPointerSuppress, true);
+    document.removeEventListener('pointerup', onPointerSuppress, true);
     document.removeEventListener('click', onClick, true);
 
     hoveredEl = null;
@@ -1193,7 +1452,7 @@
   document.addEventListener('keydown', onKeyDown, true);
   installHistoryListeners();
 
-  chrome.runtime.sendMessage({ type: 'GET_STATE', data: {} }, (res) => {
+  sendMessageSafe({ type: 'GET_STATE', data: {} }, (res) => {
     if (res && res.active) activate();
   });
 })();

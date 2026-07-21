@@ -9,6 +9,39 @@ function getImageInfo(dataUrl) {
   return { mimeType, sizeKB };
 }
 
+function formatProps(props) {
+  if (!props || typeof props !== 'object') return '';
+  const parts = [];
+  for (const [k, v] of Object.entries(props)) {
+    const s = String(v).replace(/"/g, '\\"');
+    parts.push(`${k}="${s}"`);
+  }
+  return parts.join(' ');
+}
+
+// Longest shared component ancestor chain (root-first) across all annotations.
+// Lets the AI open one file with confidence instead of guessing per annotation.
+function commonAncestors(annotations) {
+  const chains = annotations
+    .map(a => (a.componentChain || []).slice().reverse().map(c => c.component))
+    .filter(c => c.length > 0);
+  if (chains.length < 2) return [];
+  const min = Math.min(...chains.map(c => c.length));
+  const shared = [];
+  for (let i = 0; i < min; i++) {
+    const name = chains[0][i];
+    if (chains.every(c => c[i] === name)) shared.push(name);
+    else break;
+  }
+  return shared;
+}
+
+function commonSourceFile(annotations) {
+  const files = annotations.map(a => a.sourceFile).filter(Boolean);
+  if (files.length < 2) return null;
+  return files.every(f => f === files[0]) ? files[0] : null;
+}
+
 /**
  * Export as Markdown.
  * @param {string} url
@@ -29,7 +62,23 @@ function exportAsMarkdown(url, annotations, opts) {
   md += `Route: \`${route}\`\n`;
   md += `Full URL: ${url}\n`;
   md += `Time: ${new Date().toLocaleString()}\n`;
-  md += `Annotations: ${annotations.length}\n\n`;
+  md += `Annotations: ${annotations.length}\n`;
+
+  const sharedAncestors = commonAncestors(annotations);
+  if (sharedAncestors.length > 0) {
+    md += `Shared ancestors: ${sharedAncestors.join(' → ')}\n`;
+  }
+  const sharedFile = commonSourceFile(annotations);
+  if (sharedFile) {
+    md += `Shared source file: \`${sharedFile}\` — all annotations live in this file\n`;
+  }
+  const sharedRoute = annotations
+    .map(a => a.routePattern)
+    .filter(Boolean);
+  if (sharedRoute.length > 0 && sharedRoute.every(r => r === sharedRoute[0])) {
+    md += `Route pattern: \`${sharedRoute[0]}\`\n`;
+  }
+  md += `\n`;
 
   annotations.forEach((ann, i) => {
     md += `## #${i + 1}`;
@@ -43,6 +92,14 @@ function exportAsMarkdown(url, annotations, opts) {
         return s;
       });
       md += `- **Component chain:** ${names.join(' → ')}\n`;
+
+      const withProps = ann.componentChain.filter(c => c.props);
+      if (withProps.length > 0) {
+        md += `- **Props fingerprint:**\n`;
+        withProps.slice(0, 3).forEach(c => {
+          md += `  - \`<${c.component} ${formatProps(c.props)} />\`\n`;
+        });
+      }
     }
 
     if (ann.sourceFile) {
@@ -51,10 +108,14 @@ function exportAsMarkdown(url, annotations, opts) {
       md += `\`\n`;
     }
 
+    if (ann.routePattern) md += `- **Route pattern:** \`${ann.routePattern}\`\n`;
+
     if (ann.domPath) md += `- **DOM path:** \`${ann.domPath}\`\n`;
 
     if (ann.innerText) {
       md += `- **Element text:** "${ann.innerText}"\n`;
+    } else if (ann.textAnchor) {
+      md += `- **Text anchor:** "${ann.textAnchor}" _(from aria-label / title / placeholder / href — element has no visible text)_\n`;
     }
 
     if (ann.elementId) md += `- **ID:** \`${ann.elementId}\`\n`;
@@ -123,11 +184,22 @@ function exportAsJSON(url, annotations, opts) {
   let route = url;
   try { route = new URL(url).pathname; } catch {}
 
+  const sharedAncestors = commonAncestors(annotations);
+  const sharedFile = commonSourceFile(annotations);
+  const routes = annotations.map(a => a.routePattern).filter(Boolean);
+  const sharedRoute = (routes.length > 1 && routes.every(r => r === routes[0])) ? routes[0] : null;
+
+  const context = {};
+  if (sharedAncestors.length > 0) context.sharedAncestors = sharedAncestors;
+  if (sharedFile) context.sharedSourceFile = sharedFile;
+  if (sharedRoute) context.sharedRoutePattern = sharedRoute;
+
   return JSON.stringify({
     route,
     url,
     timestamp: new Date().toISOString(),
     annotationCount: annotations.length,
+    ...(Object.keys(context).length > 0 ? { context } : {}),
     annotations: annotations.map(ann => {
       const entry = {};
 
@@ -141,6 +213,13 @@ function exportAsJSON(url, annotations, opts) {
             line: c.source.lineNumber,
           }));
         }
+        const withProps = ann.componentChain.filter(c => c.props).slice(0, 3);
+        if (withProps.length > 0) {
+          entry.propsFingerprint = withProps.map(c => ({
+            component: c.component,
+            props: c.props,
+          }));
+        }
       }
 
       if (ann.component) entry.component = ann.component;
@@ -149,10 +228,12 @@ function exportAsJSON(url, annotations, opts) {
         entry.sourceFile = ann.sourceFile;
         if (ann.sourceLine) entry.sourceLine = ann.sourceLine;
       }
+      if (ann.routePattern) entry.routePattern = ann.routePattern;
 
       if (ann.domPath) entry.domPath = ann.domPath;
 
       if (ann.innerText) entry.text = ann.innerText;
+      else if (ann.textAnchor) entry.textAnchor = ann.textAnchor;
       if (ann.elementId) entry.id = ann.elementId;
       if (ann.testId) entry.testId = ann.testId;
       entry.tagName = ann.tagName || 'unknown';
